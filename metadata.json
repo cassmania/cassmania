@@ -1,0 +1,6 @@
+{
+  "name": "CoinChart",
+  "description": "Real-time cryptocurrency chart, order book, and market dashboard styled after macOS",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

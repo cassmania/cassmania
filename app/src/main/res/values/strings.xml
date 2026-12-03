@@ -1,0 +1,33 @@
+<resources>
+    <string name="app_name">CoinChart</string>
+    <string name="status_connected">실시간 연결됨</string>
+    <string name="status_connecting">연결 중…</string>
+    <string name="status_reconnecting">재연결 중…</string>
+    <string name="status_polling">REST 동기화</string>
+    <string name="search_placeholder">코인 검색 (BTC, ETH, SOL…)</string>
+    <string name="watchlist_title">관심 종목</string>
+    <string name="all_markets_title">전체 마켓</string>
+    <string name="favorites_only">즐겨찾기</string>
+    <string name="exchange_upbit">Upbit (KRW)</string>
+    <string name="exchange_binance">Binance (USDT)</string>
+    <string name="chart_candlestick">캔들</string>
+    <string name="chart_line">라인</string>
+    <string name="indicator_ma">MA 7/25</string>
+    <string name="indicator_volume">거래량</string>
+    <string name="tab_orderbook">실시간 호가</string>
+    <string name="tab_trades">실시간 체결</string>
+    <string name="tab_markets">마켓 현황</string>
+    <string name="stat_high_24h">24H 고가</string>
+    <string name="stat_low_24h">24H 저가</string>
+    <string name="stat_volume_24h">24H 거래대금</string>
+    <string name="stat_kimchi_premium">김치 프리미엄</string>
+    <string name="stat_usd_krw">USD/KRW 환율</string>
+    <string name="stat_spread">호가 스프레드</string>
+    <string name="settings_title">화면 및 차트 설정</string>
+    <string name="theme_mode_label">테마 스타일</string>
+    <string name="color_convention_label">등락 색상 기준</string>
+    <string name="color_global">글로벌 (초록↑ / 빨강↓)</string>
+    <string name="color_korea">한국식 (빨강↑ / 파랑↓)</string>
+    <string name="retry_action">다시 연결</string>
+    <string name="empty_watchlist">즐겨찾기한 코인이 없습니다</string>
+</resources>
