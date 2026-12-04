@@ -1,5 +1,12 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import kotlin.math.roundToInt
+import com.example.util.IndicatorBacktest
+import com.example.util.BacktestResult
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,6 +34,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoGraph
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -67,10 +80,14 @@ fun IndicatorBriefingRoomScreen(
     indicators: TechnicalIndicatorData,
     kimchiPremiumPercent: Double?,
     onSelectTimeframe: (Timeframe) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    isLoadingOlder: Boolean = false,
+    historyExhausted: Boolean = false,
+    onLoadOlder: () -> Unit = {}
 ) {
     val palette = LocalMacPalette.current
     BackHandler(onBack = onClose)
+    val context = LocalContext.current
 
     val report = remember(
         coin.symbol, exchange, timeframe, ticker?.price, candles.size, candles.lastOrNull()?.close, kimchiPremiumPercent
@@ -134,6 +151,35 @@ fun IndicatorBriefingRoomScreen(
                 }
 
                 IconButton(
+                    onClick = {
+                        val text = buildString {
+                            appendLine("[지표 브리핑 룸] ${coin.nameKo} (${coin.symbol}/${exchange.quoteCurrency}) · ${timeframe.shortLabel}")
+                            appendLine(report.headlineSummary)
+                            appendLine(report.executiveBriefing)
+                            appendLine("상승 ${report.bullishCount} / 중립 ${report.neutralCount} / 하락 ${report.bearishCount}")
+                            report.items.forEach {
+                                appendLine()
+                                appendLine("■ ${it.title} [${it.badgeLabel}] ${it.liveValueText}")
+                                appendLine(it.interpretationText)
+                            }
+                        }
+                        (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                            .setPrimaryClip(ClipData.newPlainText("briefing", text))
+                        Toast.makeText(context, "브리핑을 복사했습니다", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("copy_briefing_room")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCopy,
+                        contentDescription = "브리핑 복사",
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                IconButton(
                     onClick = onClose,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
@@ -166,6 +212,7 @@ fun IndicatorBriefingRoomScreen(
             ) {
                 MacSegmentedControl(
                     items = Timeframe.entries,
+                    neon = true,
                     selectedItem = timeframe,
                     labelProvider = { it.labelFor(exchange) },
                     onItemSelected = onSelectTimeframe,
@@ -203,6 +250,15 @@ fun IndicatorBriefingRoomScreen(
                         bullCount = report.bullishCount,
                         neutralCount = report.neutralCount,
                         bearCount = report.bearishCount
+                    )
+
+                    BacktestRecommendationCard(
+                        candles = candles,
+                        indicators = indicators,
+                        timeframe = timeframe,
+                        isLoadingOlder = isLoadingOlder,
+                        historyExhausted = historyExhausted,
+                        onLoadOlder = onLoadOlder
                     )
 
                     if (twoColumns) {
@@ -494,5 +550,128 @@ private fun IndicatorBriefingDetailCard(
                 )
             }
         }
+    }
+}
+
+/** 보조지표마다 불러온 차트 전체에 신호를 대입해 채점하고 순위를 보여 준다. */
+@Composable
+private fun BacktestRecommendationCard(
+    candles: List<Candle>,
+    indicators: TechnicalIndicatorData,
+    timeframe: Timeframe,
+    isLoadingOlder: Boolean,
+    historyExhausted: Boolean,
+    onLoadOlder: () -> Unit
+) {
+    val palette = LocalMacPalette.current
+    var horizon by remember { mutableIntStateOf(10) }
+    val report = remember(candles.size, candles.firstOrNull()?.timestampMs, timeframe, horizon) {
+        if (candles.size >= 60) IndicatorBacktest.run(candles, indicators, horizon) else null
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(palette.windowSurface)
+            .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+            .padding(16.dp)
+            .testTag("backtest_card"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = "지표 적중률 검증",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = palette.textPrimary
+        )
+        Text(
+            text = "불러온 ${candles.size}봉에 지표별 매수·매도 신호를 대입해, 신호 뒤 ${horizon}봉 지나 방향이 맞았는지 셌습니다. " +
+                "'기준'은 같은 기간 아무 때나 같은 방향으로 들어갔을 때의 적중률이고, 순위는 표본 수까지 따진 보수적 우위(95% 신뢰 하한 − 기준)로 매깁니다.",
+            style = MaterialTheme.typography.bodySmall,
+            color = palette.textSecondary
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("채점 기간", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
+            MacSegmentedControl(
+                items = listOf(5, 10, 20),
+                selectedItem = horizon,
+                labelProvider = { "${it}봉 뒤" },
+                onItemSelected = { horizon = it },
+                tagPrefix = "bt_h",
+                itemPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp)
+            )
+        }
+        if (report == null) {
+            Text("봉이 60개 이상 있어야 검증할 수 있습니다.", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+        } else {
+            val best = report.best
+            Text(
+                text = when {
+                    best == null -> "신호가 충분히 나온 지표가 없습니다. 과거 데이터를 더 불러오세요."
+                    best.reliable -> "추천: ${best.name} — 기준보다 확실히 잘 맞았습니다."
+                    else -> "추천할 만큼 확실한 지표가 없습니다. 가장 나은 후보는 ${best.name}이지만 우연과 구분되지 않습니다."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = if (best?.reliable == true) palette.accent else palette.textPrimary
+            )
+            report.results.forEachIndexed { i, r ->
+                val top = i == 0 && r.samples >= BacktestResult.MIN_SAMPLES
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (top) palette.accent.copy(alpha = 0.10f) else palette.elevatedSurface)
+                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "${i + 1}. ${r.name}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = if (r.samples == 0) "신호 없음" else "${(r.hitRate * 100).roundToInt()}% · ${r.samples}회",
+                            style = NumericPriceStyle.copy(fontSize = 13.sp),
+                            color = palette.textPrimary
+                        )
+                    }
+                    if (r.samples > 0) {
+                        val edgeP = r.edge * 100
+                        val sig = when (r.lastSignal) { 1 -> "매수"; -1 -> "매도"; else -> "없음" }
+                        Text(
+                            text = "기준 ${(r.baselineRate * 100).roundToInt()}% 대비 ${if (edgeP >= 0) "+" else ""}${"%.1f".format(edgeP)}%p · " +
+                                "평균 ${"%+.2f".format(r.avgReturnPct)}% · 마지막 신호 $sig" +
+                                (if (r.lastSignalBarsAgo >= 0) " (${r.lastSignalBarsAgo}봉 전)" else "") +
+                                (if (r.samples < BacktestResult.MIN_SAMPLES) " · 표본 부족" else ""),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.textSecondary
+                        )
+                    }
+                    Text(r.rule, style = MaterialTheme.typography.labelSmall, color = palette.textTertiary)
+                }
+            }
+        }
+        Text(
+            text = when {
+                isLoadingOlder -> "과거 데이터 불러오는 중…"
+                historyExhausted -> "더 불러올 과거 데이터가 없습니다(또는 상한 5000봉)."
+                else -> "과거 데이터 더 불러오기 → 표본이 늘어 판단이 정확해집니다"
+            },
+            style = MaterialTheme.typography.labelMedium,
+            color = palette.accent,
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .clickable(enabled = !isLoadingOlder && !historyExhausted) { onLoadOlder() }
+                .padding(vertical = 8.dp)
+                .testTag("bt_load_older")
+        )
+        Text(
+            text = "과거 성적이 앞으로를 보장하지 않습니다. 수수료·슬리피지는 빼지 않았습니다.",
+            style = MaterialTheme.typography.labelSmall,
+            color = palette.textTertiary
+        )
     }
 }
