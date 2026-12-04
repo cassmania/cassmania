@@ -18,9 +18,7 @@ enum class Timeframe(
     H4("4시간", "4h", "v1/candles/minutes/240", 1, 14_400_000L),
     H1("1시간", "1h", "v1/candles/minutes/60", 1, 3_600_000L),
     W1("주봉", "1w", "v1/candles/weeks", 1, 604_800_000L),
-    MO1("월봉", "1M", "v1/candles/months", 1, 2_592_000_000L),
-    M5("5분", "5m", "v1/candles/minutes/5", 1, 300_000L),
-    M30("30분", "30m", "v1/candles/minutes/30", 1, 1_800_000L);
+    MO1("월봉", "1M", "v1/candles/months", 1, 2_592_000_000L);
 
     fun labelFor(@Suppress("UNUSED_PARAMETER") exchange: ExchangeSource): String = shortLabel
 
