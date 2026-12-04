@@ -248,6 +248,8 @@ fun CoinChartDashboardScreen(
                                 onToggleSupportResistance = viewModel::toggleSupportResistance,
                                 onToggleTrendlines = viewModel::toggleTrendlines,
                                 onOpenBriefingRoom = { showBriefingRoom = true },
+                                isLoadingOlder = state.isLoadingOlder,
+                                onLoadOlder = viewModel::loadOlderCandles,
                                 onOpenFullscreen = { showFullscreenChart = true }
                             )
 
@@ -337,6 +339,8 @@ fun CoinChartDashboardScreen(
                             onToggleSupportResistance = viewModel::toggleSupportResistance,
                             onToggleTrendlines = viewModel::toggleTrendlines,
                             onOpenBriefingRoom = { showBriefingRoom = true },
+                            isLoadingOlder = state.isLoadingOlder,
+                            onLoadOlder = viewModel::loadOlderCandles,
                             onOpenFullscreen = { showFullscreenChart = true }
                         )
 
@@ -415,6 +419,8 @@ fun CoinChartDashboardScreen(
             onToggleTrendlines = viewModel::toggleTrendlines,
             onOpenSearch = { showFullscreenSearch = true },
             onOpenBriefingRoom = { showBriefingRoom = true },
+            isLoadingOlder = state.isLoadingOlder,
+            onLoadOlder = viewModel::loadOlderCandles,
             onClose = { showFullscreenChart = false }
         )
     }
@@ -444,7 +450,10 @@ fun CoinChartDashboardScreen(
             indicators = state.indicators,
             kimchiPremiumPercent = state.kimchiPremiumPercent,
             onSelectTimeframe = viewModel::selectTimeframe,
-            onClose = { showBriefingRoom = false }
+            onClose = { showBriefingRoom = false },
+            isLoadingOlder = state.isLoadingOlder,
+            historyExhausted = state.historyExhausted,
+            onLoadOlder = viewModel::loadOlderCandles
         )
     }
 }

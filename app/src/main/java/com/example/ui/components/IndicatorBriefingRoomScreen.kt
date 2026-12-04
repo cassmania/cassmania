@@ -87,7 +87,6 @@ fun IndicatorBriefingRoomScreen(
 ) {
     val palette = LocalMacPalette.current
     BackHandler(onBack = onClose)
-    val context = LocalContext.current
 
     val report = remember(
         coin.symbol, exchange, timeframe, ticker?.price, candles.size, candles.lastOrNull()?.close, kimchiPremiumPercent
@@ -148,35 +147,6 @@ fun IndicatorBriefingRoomScreen(
                             color = palette.textSecondary
                         )
                     }
-                }
-
-                IconButton(
-                    onClick = {
-                        val text = buildString {
-                            appendLine("[지표 브리핑 룸] ${coin.nameKo} (${coin.symbol}/${exchange.quoteCurrency}) · ${timeframe.shortLabel}")
-                            appendLine(report.headlineSummary)
-                            appendLine(report.executiveBriefing)
-                            appendLine("상승 ${report.bullishCount} / 중립 ${report.neutralCount} / 하락 ${report.bearishCount}")
-                            report.items.forEach {
-                                appendLine()
-                                appendLine("■ ${it.title} [${it.badgeLabel}] ${it.liveValueText}")
-                                appendLine(it.interpretationText)
-                            }
-                        }
-                        (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                            .setPrimaryClip(ClipData.newPlainText("briefing", text))
-                        Toast.makeText(context, "브리핑을 복사했습니다", Toast.LENGTH_SHORT).show()
-                    },
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("copy_briefing_room")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ContentCopy,
-                        contentDescription = "브리핑 복사",
-                        tint = palette.textPrimary,
-                        modifier = Modifier.size(20.dp)
-                    )
                 }
 
                 IconButton(
@@ -324,8 +294,10 @@ private fun ExecutiveBriefingCard(
                 text = "실시간 종합 브리핑 ($timeframeLabel)",
                 style = MaterialTheme.typography.titleMedium,
                 color = palette.accent,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
             )
+            CopyIcon("실시간 종합 브리핑 ($timeframeLabel)\n$headline\n$summary\n강세 $bullCount / 중립 $neutralCount / 약세 $bearCount")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 VoteCountPill("강세 $bullCount", palette.bullColor)
                 VoteCountPill("중립 $neutralCount", palette.textSecondary)
@@ -437,6 +409,7 @@ private fun IndicatorBriefingDetailCard(
                 modifier = Modifier.weight(1f)
             )
             Spacer(modifier = Modifier.width(8.dp))
+            CopyIcon("■ ${item.title} [${item.badgeLabel}] ${item.liveValueText}\n${item.interpretationText}")
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
@@ -673,5 +646,20 @@ private fun BacktestRecommendationCard(
             style = MaterialTheme.typography.labelSmall,
             color = palette.textTertiary
         )
+    }
+}
+@Composable
+private fun CopyIcon(text: String) {
+    val context = LocalContext.current
+    val palette = LocalMacPalette.current
+    IconButton(
+        onClick = {
+            (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                .setPrimaryClip(ClipData.newPlainText("briefing", text))
+            Toast.makeText(context, "복사했습니다", Toast.LENGTH_SHORT).show()
+        },
+        modifier = Modifier.size(32.dp)
+    ) {
+        Icon(Icons.Rounded.ContentCopy, "복사", tint = palette.textSecondary, modifier = Modifier.size(16.dp))
     }
 }

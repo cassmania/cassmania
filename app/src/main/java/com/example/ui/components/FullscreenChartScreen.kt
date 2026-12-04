@@ -45,7 +45,8 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -71,6 +72,7 @@ import com.example.ui.theme.NumericPriceStyle
 import com.example.util.FormatUtils
 import com.example.util.TechnicalIndicatorData
 import com.example.util.TechnicalIndicators
+import kotlin.math.roundToInt
 
 @Composable
 fun FullscreenChartScreen(
@@ -102,13 +104,16 @@ fun FullscreenChartScreen(
     onToggleTrendlines: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenBriefingRoom: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    isLoadingOlder: Boolean = false,
+    onLoadOlder: () -> Unit = {}
 ) {
     val palette = LocalMacPalette.current
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     var isLandscapeLocked by remember { mutableStateOf(false) }
-    var candleSpan by remember { mutableIntStateOf(110) }
+    var candleSpanF by remember { mutableFloatStateOf(110f) }
+    val candleSpan = candleSpanF.roundToInt()
     var selectedCandleIndex by remember(candles.size, timeframe, exchange, candleSpan) {
         mutableStateOf<Int?>(null)
     }
@@ -126,8 +131,11 @@ fun FullscreenChartScreen(
 
     BackHandler(onBack = handleClose)
 
-    val visibleCandles = remember(candles, candleSpan) { candles.takeLast(candleSpan) }
-    val offsetFromFull = (candles.size - visibleCandles.size).coerceAtLeast(0)
+    var endOffsetF by remember(timeframe, exchange, candles.isEmpty()) { mutableFloatStateOf(0f) }
+    val win = chartWindow(candles.size, candleSpanF, endOffsetF)
+    val visibleCandles = remember(candles, win) { candles.subList(win.first, win.last + 1) }
+    val offsetFromFull = win.first
+    LaunchedEffect(win.first < 10, candles.size) { if (win.first < 10 && candles.isNotEmpty()) onLoadOlder() }
     val inspectedIndex = selectedCandleIndex?.coerceIn(0, (candles.size - 1).coerceAtLeast(0))
     val selectedVisibleIdx = if (inspectedIndex != null && inspectedIndex >= offsetFromFull) {
         inspectedIndex - offsetFromFull
@@ -299,6 +307,7 @@ fun FullscreenChartScreen(
                 ) {
                     MacSegmentedControl(
                         items = Timeframe.entries,
+                    neon = true,
                         selectedItem = timeframe,
                         labelProvider = { it.labelFor(exchange) },
                         onItemSelected = onSelectTimeframe,
@@ -320,7 +329,7 @@ fun FullscreenChartScreen(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(if (active) palette.windowSurface else palette.elevatedSurface)
-                                    .clickable { candleSpan = span }
+                                    .clickable { candleSpanF = span.toFloat() }
                                     .padding(horizontal = 8.dp, vertical = 4.dp)
                                     .testTag("fs_span_$span")
                             ) {
@@ -476,10 +485,10 @@ fun FullscreenChartScreen(
                             else -> {
                                 CandleAndLineCanvas(
                                     visibleCandles = visibleCandles,
-                                    visibleMa7 = indicators.ma7.drop(offsetFromFull),
-                                    visibleMa25 = indicators.ma25.drop(offsetFromFull),
-                                    visibleMa99 = indicators.ma99.drop(offsetFromFull),
-                                    visibleBb = indicators.bollinger.drop(offsetFromFull),
+                                    visibleMa7 = indicators.ma7.drop(offsetFromFull).take(visibleCandles.size),
+                                    visibleMa25 = indicators.ma25.drop(offsetFromFull).take(visibleCandles.size),
+                                    visibleMa99 = indicators.ma99.drop(offsetFromFull).take(visibleCandles.size),
+                                    visibleBb = indicators.bollinger.drop(offsetFromFull).take(visibleCandles.size),
                                     priceStructure = dynamicStructure,
                                     exchange = exchange,
                                     timeframe = timeframe,
@@ -493,6 +502,8 @@ fun FullscreenChartScreen(
                                     onSelectVisibleIndex = { visIdx ->
                                         selectedCandleIndex = if (visIdx == null) null else offsetFromFull + visIdx
                                     },
+                                    onZoom = { z -> candleSpanF = (candleSpanF / z).coerceIn(MIN_SPAN, candles.size.toFloat().coerceAtLeast(MIN_SPAN)) },
+                                    onPan = { dc -> endOffsetF = (endOffsetF + dc).coerceIn(0f, (candles.size - candleSpanF).coerceAtLeast(0f)) },
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
@@ -510,19 +521,19 @@ fun FullscreenChartScreen(
                         ) {
                             if (showRsi) {
                                 RsiSubChart(
-                                    visibleRsi = indicators.rsi14.drop(offsetFromFull),
+                                    visibleRsi = indicators.rsi14.drop(offsetFromFull).take(visibleCandles.size),
                                     selectedVisibleIndex = selectedVisibleIdx
                                 )
                             }
                             if (showMacd) {
                                 MacdSubChart(
-                                    visibleMacd = indicators.macd.drop(offsetFromFull),
+                                    visibleMacd = indicators.macd.drop(offsetFromFull).take(visibleCandles.size),
                                     selectedVisibleIndex = selectedVisibleIdx
                                 )
                             }
                             if (showStochastic) {
                                 StochasticSubChart(
-                                    visibleStoch = indicators.stochastic.drop(offsetFromFull),
+                                    visibleStoch = indicators.stochastic.drop(offsetFromFull).take(visibleCandles.size),
                                     selectedVisibleIndex = selectedVisibleIdx
                                 )
                             }

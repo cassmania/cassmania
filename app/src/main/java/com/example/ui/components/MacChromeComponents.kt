@@ -365,14 +365,15 @@ fun <T> MacSegmentedControl(
     onItemSelected: (T) -> Unit,
     modifier: Modifier = Modifier,
     tagPrefix: String = "segment",
-    itemPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
+    itemPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+    neon: Boolean = false
 ) {
     val palette = LocalMacPalette.current
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(palette.elevatedSurface)
-            .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+            .background(if (neon) Color(0xFF0B0B14) else palette.elevatedSurface)
+            .border(1.dp, if (neon) Color(0xFF00E5FF).copy(alpha = 0.5f) else palette.border, RoundedCornerShape(10.dp))
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -380,12 +381,12 @@ fun <T> MacSegmentedControl(
         items.forEachIndexed { index, item ->
             val isSelected = item == selectedItem
             val bgColor by animateColorAsState(
-                targetValue = if (isSelected) palette.windowSurface else Color.Transparent,
+                targetValue = if (neon) (if (isSelected) Color(0xFF00E5FF) else Color.Transparent) else if (isSelected) palette.windowSurface else Color.Transparent,
                 animationSpec = tween(180),
                 label = "segBg"
             )
             val textColor by animateColorAsState(
-                targetValue = if (isSelected) palette.textPrimary else palette.textSecondary,
+                targetValue = if (neon) (if (isSelected) Color.Black else Color(0xFF39FF14)) else if (isSelected) palette.textPrimary else palette.textSecondary,
                 animationSpec = tween(180),
                 label = "segText"
             )

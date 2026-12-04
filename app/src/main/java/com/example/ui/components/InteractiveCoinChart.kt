@@ -4,7 +4,14 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -67,6 +74,8 @@ import com.example.ui.theme.LocalMacPalette
 import com.example.ui.theme.NumericPriceStyle
 import com.example.util.BollingerPoint
 import com.example.util.FormatUtils
+import com.example.util.IndicatorBacktest
+import com.example.util.TechnicalIndicators
 import com.example.util.IndicatorSignal
 import com.example.util.PriceStructureData
 import com.example.util.TechnicalIndicatorData
@@ -102,13 +111,24 @@ fun InteractiveCoinChartCard(
     onToggleTrendlines: () -> Unit,
     onOpenBriefingRoom: () -> Unit,
     onOpenFullscreen: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isLoadingOlder: Boolean = false,
+    onLoadOlder: () -> Unit = {}
 ) {
     val palette = LocalMacPalette.current
     var selectedCandleIndex by remember(candles.size, timeframe, exchange) { mutableStateOf<Int?>(null) }
 
-    val visibleCandles = remember(candles) { candles.takeLast(72) }
-    val offsetFromFull = (candles.size - visibleCandles.size).coerceAtLeast(0)
+    var spanF by remember { mutableFloatStateOf(72f) }
+    // 오른쪽 끝에서 몇 봉 과거로 밀었는지. 종목·봉이 바뀌면 최신으로 돌아온다.
+    var endOffsetF by remember(timeframe, exchange, candles.isEmpty()) { mutableFloatStateOf(0f) }
+    val win = chartWindow(candles.size, spanF, endOffsetF)
+    val visibleCandles = remember(candles, win) { candles.subList(win.first, win.last + 1) }
+    val offsetFromFull = win.first
+    LaunchedEffect(win.first < 10, candles.size) { if (win.first < 10 && candles.isNotEmpty()) onLoadOlder() }
+    val visibleStructure = remember(visibleCandles) { TechnicalIndicators.analyzePriceStructure(visibleCandles) }
+    val backtest = remember(candles.size, candles.firstOrNull()?.timestampMs, timeframe) {
+        if (candles.size >= 60) IndicatorBacktest.run(candles, indicators, horizon = 10) else null
+    }
     val inspectedIndex = selectedCandleIndex?.coerceIn(0, (candles.size - 1).coerceAtLeast(0))
     val selectedVisibleIdx = if (inspectedIndex != null && inspectedIndex >= offsetFromFull) {
         inspectedIndex - offsetFromFull
@@ -136,6 +156,7 @@ fun InteractiveCoinChartCard(
             ) {
                 MacSegmentedControl(
                     items = Timeframe.entries,
+                    neon = true,
                     selectedItem = timeframe,
                     labelProvider = { it.labelFor(exchange) },
                     onItemSelected = onSelectTimeframe,
@@ -306,6 +327,34 @@ fun InteractiveCoinChartCard(
 
         Spacer(modifier = Modifier.height(6.dp))
 
+        // 추천 지표(불러온 전체 기간에 대입해 채점) — 누르면 브리핑 룸에서 전체 순위
+        backtest?.best?.let { best ->
+            Text(
+                text = (if (best.reliable) "추천 지표 " else "우위 약함 · 최선 ") +
+                    "${best.name} · 적중 ${(best.hitRate * 100).roundToInt()}% (${best.samples}회, 기준 ${(best.baselineRate * 100).roundToInt()}%) ›",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (best.reliable) palette.accent else palette.textSecondary,
+                maxLines = 2,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onOpenBriefingRoom() }
+                    .padding(vertical = 6.dp)
+                    .testTag("backtest_banner")
+            )
+        }
+        if (isLoadingOlder || endOffsetF >= 1f) {
+            Text(
+                text = if (isLoadingOlder) "과거 차트 불러오는 중…" else
+                    "${FormatUtils.formatCandleTime(visibleCandles.first().timestampMs, Timeframe.W1)} ~ ${FormatUtils.formatCandleTime(visibleCandles.last().timestampMs, Timeframe.W1)} · 최신으로 ›",
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.textSecondary,
+                modifier = Modifier
+                    .clickable { endOffsetF = 0f }
+                    .padding(vertical = 2.dp)
+            )
+        }
+
         // Main Chart Canvas Area
         Box(
             modifier = Modifier
@@ -331,11 +380,11 @@ fun InteractiveCoinChartCard(
                 else -> {
                     CandleAndLineCanvas(
                         visibleCandles = visibleCandles,
-                        visibleMa7 = indicators.ma7.drop(offsetFromFull),
-                        visibleMa25 = indicators.ma25.drop(offsetFromFull),
-                        visibleMa99 = indicators.ma99.drop(offsetFromFull),
-                        visibleBb = indicators.bollinger.drop(offsetFromFull),
-                        priceStructure = indicators.priceStructure,
+                        visibleMa7 = indicators.ma7.drop(offsetFromFull).take(visibleCandles.size),
+                        visibleMa25 = indicators.ma25.drop(offsetFromFull).take(visibleCandles.size),
+                        visibleMa99 = indicators.ma99.drop(offsetFromFull).take(visibleCandles.size),
+                        visibleBb = indicators.bollinger.drop(offsetFromFull).take(visibleCandles.size),
+                        priceStructure = visibleStructure,
                         exchange = exchange,
                         timeframe = timeframe,
                         chartMode = chartMode,
@@ -348,6 +397,8 @@ fun InteractiveCoinChartCard(
                         onSelectVisibleIndex = { visIdx ->
                             selectedCandleIndex = if (visIdx == null) null else offsetFromFull + visIdx
                         },
+                        onZoom = { z -> spanF = (spanF / z).coerceIn(MIN_SPAN, candles.size.toFloat().coerceAtLeast(MIN_SPAN)) },
+                        onPan = { dc -> endOffsetF = (endOffsetF + dc).coerceIn(0f, (candles.size - spanF).coerceAtLeast(0f)) },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -358,19 +409,19 @@ fun InteractiveCoinChartCard(
         if (candles.isNotEmpty()) {
             if (showRsi) {
                 RsiSubChart(
-                    visibleRsi = indicators.rsi14.drop(offsetFromFull),
+                    visibleRsi = indicators.rsi14.drop(offsetFromFull).take(visibleCandles.size),
                     selectedVisibleIndex = selectedVisibleIdx
                 )
             }
             if (showMacd) {
                 MacdSubChart(
-                    visibleMacd = indicators.macd.drop(offsetFromFull),
+                    visibleMacd = indicators.macd.drop(offsetFromFull).take(visibleCandles.size),
                     selectedVisibleIndex = selectedVisibleIdx
                 )
             }
             if (showStochastic) {
                 StochasticSubChart(
-                    visibleStoch = indicators.stochastic.drop(offsetFromFull),
+                    visibleStoch = indicators.stochastic.drop(offsetFromFull).take(visibleCandles.size),
                     selectedVisibleIndex = selectedVisibleIdx
                 )
             }
@@ -724,10 +775,14 @@ internal fun CandleAndLineCanvas(
     showTrendlines: Boolean,
     selectedVisibleIndex: Int?,
     onSelectVisibleIndex: (Int?) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onZoom: ((Float) -> Unit)? = null,
+    onPan: ((Float) -> Unit)? = null
 ) {
+    val panCb by rememberUpdatedState(onPan)
     val palette = LocalMacPalette.current
     val textMeasurer = rememberTextMeasurer()
+    val zoomCb by rememberUpdatedState(onZoom)
 
     val minLow = remember(
         visibleCandles, visibleMa7, visibleMa25, visibleMa99, visibleBb,
@@ -794,6 +849,20 @@ internal fun CandleAndLineCanvas(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxSize()
+                    // 두 손가락 벌리기 = 확대(봉 수 줄임), 오므리기 = 축소(봉 수 늘림)
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            do {
+                                val event = awaitPointerEvent()
+                                if (event.changes.count { it.pressed } >= 2) {
+                                    val z = event.calculateZoom()
+                                    if (z != 1f) zoomCb?.invoke(z)
+                                    event.changes.forEach { it.consume() }
+                                }
+                            } while (event.changes.any { it.pressed })
+                        }
+                    }
                     .pointerInput(visibleCandles) {
                         detectTapGestures(
                             onTap = { tap ->
@@ -804,8 +873,17 @@ internal fun CandleAndLineCanvas(
                             }
                         )
                     }
+                    // 한 손가락 옆으로 밀기 = 과거/최신으로 이동 (오른쪽으로 밀면 과거)
+                    .pointerInput(visibleCandles.size) {
+                        detectHorizontalDragGestures { change, dx ->
+                            val cb = panCb ?: return@detectHorizontalDragGestures
+                            change.consume()
+                            cb(dx * visibleCandles.size / size.width.toFloat())
+                        }
+                    }
+                    // 길게 누른 채 움직이기 = 십자선으로 봉 값 보기
                     .pointerInput(visibleCandles) {
-                        detectDragGestures(
+                        detectDragGesturesAfterLongPress(
                             onDragStart = { start ->
                                 val idx = ((start.x / size.width.toFloat()) * visibleCandles.size)
                                     .toInt()
@@ -1233,4 +1311,15 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawMaPath(
             style = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
     }
+}
+
+internal const val MIN_SPAN = 20f
+
+/** 전체 봉 수, 보이는 봉 수, 오른쪽에서 밀어낸 봉 수 → 보이는 구간 [first, last]. */
+internal fun chartWindow(total: Int, span: Float, endOffset: Float): IntRange {
+    if (total <= 0) return 0..-1
+    val s = span.roundToInt().coerceIn(1, total)
+    val off = endOffset.roundToInt().coerceIn(0, total - s)
+    val start = total - s - off
+    return start until start + s
 }

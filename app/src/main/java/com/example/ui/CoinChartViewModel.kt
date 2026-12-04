@@ -35,7 +35,7 @@ import kotlinx.coroutines.launch
 data class DashboardUiState(
     val exchange: ExchangeSource = ExchangeSource.BINANCE,
     val selectedSymbol: String = "BTC",
-    val timeframe: Timeframe = Timeframe.M15,
+    val timeframe: Timeframe = Timeframe.D1,
     val chartMode: ChartMode = ChartMode.CANDLE,
     val showMa: Boolean = true,
     val showBollinger: Boolean = false,
@@ -64,6 +64,8 @@ data class DashboardUiState(
     val kimchiPremiumPercent: Double? = null,
     val isLoadingMarkets: Boolean = true,
     val isLoadingChart: Boolean = true,
+    val isLoadingOlder: Boolean = false,
+    val historyExhausted: Boolean = false,
     val errorMessage: String? = null,
     val lastSyncTimeMs: Long = 0L
 ) {
@@ -400,6 +402,7 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
                     tickers = updatedWithSpark,
                     candles = candles,
                     indicators = TechnicalIndicators.calculateAll(candles),
+                    historyExhausted = false,
                     orderBook = bookResult.getOrNull() ?: state.orderBook,
                     recentTrades = tradesResult.getOrNull() ?: state.recentTrades,
                     isLoadingMarkets = false,
@@ -444,6 +447,7 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
                     tickers = updatedTickers,
                     candles = finalCandles,
                     indicators = TechnicalIndicators.calculateAll(finalCandles),
+                    historyExhausted = false,
                     orderBook = book ?: state.orderBook,
                     recentTrades = trades ?: state.recentTrades,
                     isLoadingChart = false,
@@ -466,7 +470,40 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
                 state.copy(
                     candles = finalCandles,
                     indicators = TechnicalIndicators.calculateAll(finalCandles),
+                    historyExhausted = false,
                     isLoadingChart = false
+                )
+            }
+        }
+    }
+
+    /** 차트 왼쪽 끝까지 밀면 부른다. 지금 가진 가장 오래된 봉 이전을 한 묶음 더 가져와 앞에 붙인다. */
+    fun loadOlderCandles() {
+        val s = _uiState.value
+        if (s.isLoadingOlder || s.historyExhausted || s.isLoadingChart || s.candles.isEmpty()) return
+        if (s.candles.size >= MAX_CANDLES) {
+            _uiState.update { it.copy(historyExhausted = true) }
+            return
+        }
+        val oldest = s.candles.first().timestampMs
+        _uiState.update { it.copy(isLoadingOlder = true) }
+        viewModelScope.launch {
+            val batch = if (s.exchange == ExchangeSource.BINANCE) 1000 else 200
+            val older = runCatching {
+                repository.fetchCandles(s.exchange, s.selectedSymbol, s.timeframe, batch, before = oldest)
+            }.getOrNull()
+            _uiState.update { st ->
+                // 그 사이 종목·봉·거래소가 바뀌었으면 버린다
+                val same = st.exchange == s.exchange && st.selectedSymbol == s.selectedSymbol &&
+                    st.timeframe == s.timeframe && st.candles.firstOrNull()?.timestampMs == oldest
+                if (!same || older == null) return@update st.copy(isLoadingOlder = false) // 실패면 다음에 다시
+                val fresh = older.filter { it.timestampMs < oldest }
+                if (fresh.isEmpty()) return@update st.copy(isLoadingOlder = false, historyExhausted = true)
+                val merged = (fresh + st.candles).takeLast(MAX_CANDLES)
+                st.copy(
+                    candles = merged,
+                    indicators = TechnicalIndicators.calculateAll(merged),
+                    isLoadingOlder = false
                 )
             }
         }
@@ -714,3 +751,6 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
         chartJob?.cancel()
     }
 }
+
+/** 메모리·계산량 상한: 일봉 약 13년, 5분봉 약 17일 */
+private const val MAX_CANDLES = 5000

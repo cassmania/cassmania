@@ -230,22 +230,25 @@ class CryptoRepository {
         exchange: ExchangeSource,
         symbol: String,
         timeframe: Timeframe,
-        count: Int = 150
+        count: Int = 200,
+        before: Long? = null
     ): List<Candle> = withContext(Dispatchers.IO) {
         val coin = SupportedCoins.bySymbol(symbol)
         when (exchange) {
-            ExchangeSource.BINANCE -> fetchBinanceCandles(coin.binanceSymbol, timeframe, count)
-            ExchangeSource.UPBIT -> fetchUpbitCandles(coin.upbitMarket, timeframe, count)
+            ExchangeSource.BINANCE -> fetchBinanceCandles(coin.binanceSymbol, timeframe, count, before)
+            ExchangeSource.UPBIT -> fetchUpbitCandles(coin.upbitMarket, timeframe, count, before)
         }
     }
 
     private suspend fun fetchBinanceCandles(
         binanceSymbol: String,
         timeframe: Timeframe,
-        count: Int
+        count: Int,
+        before: Long? = null
     ): List<Candle> {
+        val end = if (before != null) "&endTime=${before - 1}" else ""
         val json = executeBinanceGet(
-            "/api/v3/klines?symbol=$binanceSymbol&interval=${timeframe.binanceInterval}&limit=$count"
+            "/api/v3/klines?symbol=$binanceSymbol&interval=${timeframe.binanceInterval}&limit=${count.coerceAtMost(1000)}$end"
         )
         val array = JSONArray(json)
         val list = ArrayList<Candle>(array.length())
@@ -267,12 +270,19 @@ class CryptoRepository {
     private suspend fun fetchUpbitCandles(
         market: String,
         timeframe: Timeframe,
-        count: Int
+        count: Int,
+        before: Long? = null
     ): List<Candle> {
         val factor = timeframe.upbitAggregationFactor
-        val fetchCount = if (factor > 1) 200 else count
+        val fetchCount = if (factor > 1) 200 else count.coerceAtMost(200)
+        // 업비트 to = 이 시각 이전 캔들(UTC, 미포함)
+        val to = if (before != null) {
+            val fmt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
+            fmt.timeZone = java.util.TimeZone.getTimeZone("UTC")
+            "&to=" + java.net.URLEncoder.encode(fmt.format(java.util.Date(before)), "UTF-8")
+        } else ""
         val json = executeGet(
-            "https://api.upbit.com/${timeframe.upbitEndpoint}?market=$market&count=$fetchCount"
+            "https://api.upbit.com/${timeframe.upbitEndpoint}?market=$market&count=$fetchCount$to"
         )
         val array = JSONArray(json)
         val list = ArrayList<Candle>(array.length())
@@ -306,6 +316,7 @@ class CryptoRepository {
                     volume = group.sumOf { it.volume }
                 )
             }
+            .let { if (before != null) it.drop(1) else it } // 과거 쪽 첫 묶음은 일부만 찼을 수 있다
             .takeLast(count)
     }
 
