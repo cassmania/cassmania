@@ -23,6 +23,7 @@ sourceSets {
                 "com/example/data/model/CandleTime.kt",
                 "IndicatorCheck.kt",
                 "Bt.kt",
+                "Sim.kt",
                 "Tune.kt",
                 "TuneStub.kt"
             )

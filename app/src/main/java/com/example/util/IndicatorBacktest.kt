@@ -202,7 +202,12 @@ object IndicatorBacktest {
                 secondHalfHitRate = if (s2 == 0) null else h2.toDouble() / s2,
                 feePct = feePct
             )
-        }.sortedWith(compareByDescending<BacktestResult> { it.edgeLower }.thenByDescending { it.edge })
+        }.sortedWith(
+            // 추천 기준을 넘은 것 → 표본이 충분한 것(무작위 대비 적중률 차이 순) → 표본 부족 순
+            compareByDescending<BacktestResult> { it.reliable }
+                .thenByDescending { it.samples >= BacktestResult.MIN_SAMPLES }
+                .thenByDescending { it.edge }
+        )
 
         return BacktestReport(horizon = horizon, candleCount = n, results = results)
     }

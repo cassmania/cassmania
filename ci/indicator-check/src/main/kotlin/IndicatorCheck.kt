@@ -59,6 +59,7 @@ fun main(args: Array<String>) {
         "dump" -> dump(args[1], args[2])
         "fpr" -> falsePositiveRate(args.getOrNull(1)?.toInt() ?: 500)
         "tune" -> tune()
+        "sim" -> simulate(args.getOrNull(1)?.toInt() ?: 40)
         "buckets" -> bucketCheck(args[1], args[2])
         "power" -> detectionRate(args.getOrNull(1)?.toInt() ?: 300, args.getOrNull(2)?.toDouble() ?: 0.2)
         "backtest" -> backtest(args[1], args[2].toInt(), args.getOrNull(3)?.toDouble() ?: 0.2)

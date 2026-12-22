@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -317,11 +318,18 @@ fun ConnectionStatusPill(
     val palette = LocalMacPalette.current
     val infiniteTransition = rememberInfiniteTransition(label = "livePulse")
     val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.35f,
+        initialValue = 1f,
         targetValue = 1f,
+        // 3초에 한 번 0.6초만 깜빡인다(예전엔 쉬지 않고 깜빡여 화면을 계속 다시 그렸다)
         animationSpec = infiniteRepeatable(
-            animation = tween(900),
-            repeatMode = RepeatMode.Reverse
+            animation = keyframes {
+                durationMillis = 3_000
+                1f at 0
+                0.35f at 300
+                1f at 600
+                1f at 3_000
+            },
+            repeatMode = RepeatMode.Restart
         ),
         label = "pulseAlpha"
     )

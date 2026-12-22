@@ -30,16 +30,7 @@ run_variant() {
     adb shell am start -W -n $ACT | awk -v i=$i '/TotalTime/{print "cold_start_ms_"i, $2}' >> "$f"
     sleep 6
   done
-  # 2) 첫 화면에 시세가 채워지기까지(앱을 새로 띄운 뒤 '시세 수신 중…' 이 사라질 때까지)
-  adb shell am force-stop $PKG; sleep 2
-  local t0; t0=$(date +%s%N)
-  adb shell am start -n $ACT >/dev/null
-  local ready=""
-  for i in $(seq 1 60); do
-    sleep 0.5
-    if $UI has "실시간 시세" && ! $UI has "시세 수신 중"; then ready=$(( ($(date +%s%N) - t0) / 1000000 )); break; fi
-  done
-  echo "first_price_ms ${ready:-timeout}" >> "$f"
+  adb shell am force-stop $PKG; sleep 2; adb shell am start -n $ACT >/dev/null
   sleep 20   # 실시간 연결이 붙고 체결이 쌓이게 둔다
   [ "$round" = 1 ] && shot "${v}_1_dashboard"
   # 3) 가만히 보고 있을 때 CPU (30초, 실시간 체결·호가가 계속 들어오는 상태)

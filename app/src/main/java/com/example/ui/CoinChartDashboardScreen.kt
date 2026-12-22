@@ -44,6 +44,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -561,11 +562,20 @@ private fun HeroCoinHeaderCard(
     val deltaColor = if (isUp) palette.bullColor else palette.bearColor
 
     // Real-time flash animation on live tick
+    // 예전엔 0.25초보다 자주 가격이 바뀌면 지우는 타이머가 계속 취소돼 배경색이 켜진 채 남았다.
+    // 이제 가격이 바뀌면 켜고(1초에 한 번까지), 끄는 타이머는 따로 돌린다.
     var flashDir by remember { mutableStateOf(0) }
-    LaunchedEffect(ticker?.price, ticker?.lastUpdatedMs) {
+    var lastFlashAt by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(ticker?.price) {
         val dir = ticker?.priceDirection ?: 0
-        if (dir != 0) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (dir != 0 && now - lastFlashAt >= 1_000L) {
+            lastFlashAt = now
             flashDir = dir
+        }
+    }
+    LaunchedEffect(flashDir) {
+        if (flashDir != 0) {
             delay(320)
             flashDir = 0
         }
@@ -714,9 +724,6 @@ private fun HeroCoinHeaderCard(
             } else if (spreadPercent > 0.0) {
                 add(Triple(stringResource(R.string.stat_spread), String.format("%.3f%%", spreadPercent), palette.textPrimary))
             }
-            if (usdKrwRate > 0.0) {
-                add(Triple(stringResource(R.string.stat_usd_krw), "₩${String.format("%,.0f", usdKrwRate)}", palette.textSecondary))
-            }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             tiles.chunked(2).forEach { pair ->
@@ -729,6 +736,14 @@ private fun HeroCoinHeaderCard(
                     }
                     if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
                 }
+            }
+            if (usdKrwRate > 0.0) {
+                Text(
+                    text = "${stringResource(R.string.stat_usd_krw)} ₩${String.format("%,.0f", usdKrwRate)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 11.sp,
+                    color = palette.textTertiary
+                )
             }
         }
     }

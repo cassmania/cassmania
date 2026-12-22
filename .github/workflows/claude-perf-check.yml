@@ -72,6 +72,8 @@ jobs:
           echo "## 무작위 가격에서 '추천'이 잘못 뜨는 비율" >> $R
           echo "- 고치기 전: $($RUNNER_TEMP/chk-old/bin/indicator-check fpr 1000)" >> $R
           echo "- 고친 뒤: $($RUNNER_TEMP/chk-new/bin/indicator-check fpr 1000)" >> $R
+          echo "## 실시간 체결이 몰릴 때 계산량(같은 이벤트 흉내)" >> $R
+          for t in 20 60 150; do echo "- $($RUNNER_TEMP/chk-new/bin/indicator-check sim $t)" >> $R; done
           echo "## 지표 계산 속도(JVM)" >> $R
           echo '```' >> $R; echo "[고치기 전]" >> $R; $RUNNER_TEMP/chk-old/bin/indicator-check bench >> $R
           echo "[고친 뒤]" >> $R; $RUNNER_TEMP/chk-new/bin/indicator-check bench >> $R; echo '```' >> $R
