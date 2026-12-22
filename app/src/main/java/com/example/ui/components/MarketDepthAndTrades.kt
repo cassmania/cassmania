@@ -30,6 +30,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -505,9 +506,16 @@ fun WatchlistCoinRow(
 
     // Real-time flash highlight when price ticks
     var flashDirection by remember { mutableStateOf(0) }
-    LaunchedEffect(ticker.price, ticker.lastUpdatedMs) {
-        if (ticker.priceDirection != 0) {
+    var lastFlashAt by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(ticker.price) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (ticker.priceDirection != 0 && now - lastFlashAt >= 1_000L) {
+            lastFlashAt = now
             flashDirection = ticker.priceDirection
+        }
+    }
+    LaunchedEffect(flashDirection) {
+        if (flashDirection != 0) {
             delay(350)
             flashDirection = 0
         }

@@ -44,6 +44,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -250,7 +251,8 @@ fun CoinChartDashboardScreen(
                                 onOpenBriefingRoom = { showBriefingRoom = true },
                                 isLoadingOlder = state.isLoadingOlder,
                                 onLoadOlder = viewModel::loadOlderCandles,
-                                onOpenFullscreen = { showFullscreenChart = true }
+                                onOpenFullscreen = { showFullscreenChart = true },
+                                backtest = state.backtest
                             )
 
                             if (isWide) {
@@ -341,7 +343,8 @@ fun CoinChartDashboardScreen(
                             onOpenBriefingRoom = { showBriefingRoom = true },
                             isLoadingOlder = state.isLoadingOlder,
                             onLoadOlder = viewModel::loadOlderCandles,
-                            onOpenFullscreen = { showFullscreenChart = true }
+                            onOpenFullscreen = { showFullscreenChart = true },
+                            backtest = state.backtest
                         )
 
                         InspectorSection(
@@ -559,11 +562,20 @@ private fun HeroCoinHeaderCard(
     val deltaColor = if (isUp) palette.bullColor else palette.bearColor
 
     // Real-time flash animation on live tick
+    // 예전엔 0.25초보다 자주 가격이 바뀌면 지우는 타이머가 계속 취소돼 배경색이 켜진 채 남았다.
+    // 이제 가격이 바뀌면 켜고(1초에 한 번까지), 끄는 타이머는 따로 돌린다.
     var flashDir by remember { mutableStateOf(0) }
-    LaunchedEffect(ticker?.price, ticker?.lastUpdatedMs) {
+    var lastFlashAt by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(ticker?.price) {
         val dir = ticker?.priceDirection ?: 0
-        if (dir != 0) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (dir != 0 && now - lastFlashAt >= 1_000L) {
+            lastFlashAt = now
             flashDir = dir
+        }
+    }
+    LaunchedEffect(flashDir) {
+        if (flashDir != 0) {
             delay(320)
             flashDir = 0
         }
@@ -694,46 +706,43 @@ private fun HeroCoinHeaderCard(
             }
         }
 
-        // Key 24h Market Metric Tiles
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            MetricTile(
-                label = stringResource(R.string.stat_high_24h),
-                value = if ((ticker?.high24h ?: 0.0) > 0.0) FormatUtils.formatPrice(ticker!!.high24h, exchange) else "—",
-                valueColor = palette.bullColor
-            )
-            MetricTile(
-                label = stringResource(R.string.stat_low_24h),
-                value = if ((ticker?.low24h ?: 0.0) > 0.0) FormatUtils.formatPrice(ticker!!.low24h, exchange) else "—",
-                valueColor = palette.bearColor
-            )
-            MetricTile(
-                label = stringResource(R.string.stat_volume_24h),
-                value = FormatUtils.formatQuoteVolume(ticker?.quoteVolume24h ?: 0.0, exchange),
-                valueColor = palette.textPrimary
-            )
+        // 24시간 핵심 수치: 폰 폭에서 잘리지 않게 두 칸씩 줄을 나눠 모두 보여 준다(예전엔 옆으로 밀어야 김치 프리미엄이 보였다)
+        val tiles = buildList {
+            add(Triple(stringResource(R.string.stat_high_24h),
+                if ((ticker?.high24h ?: 0.0) > 0.0) FormatUtils.formatPrice(ticker!!.high24h, exchange) else "—",
+                palette.bullColor))
+            add(Triple(stringResource(R.string.stat_low_24h),
+                if ((ticker?.low24h ?: 0.0) > 0.0) FormatUtils.formatPrice(ticker!!.low24h, exchange) else "—",
+                palette.bearColor))
+            add(Triple(stringResource(R.string.stat_volume_24h),
+                FormatUtils.formatQuoteVolume(ticker?.quoteVolume24h ?: 0.0, exchange),
+                palette.textPrimary))
             if (kimchiPremiumPercent != null) {
-                MetricTile(
-                    label = stringResource(R.string.stat_kimchi_premium),
-                    value = FormatUtils.formatSignedPercentValue(kimchiPremiumPercent),
-                    valueColor = if (kimchiPremiumPercent >= 0) palette.amber else palette.accent
-                )
+                add(Triple(stringResource(R.string.stat_kimchi_premium),
+                    FormatUtils.formatSignedPercentValue(kimchiPremiumPercent),
+                    if (kimchiPremiumPercent >= 0) palette.amber else palette.accent))
             } else if (spreadPercent > 0.0) {
-                MetricTile(
-                    label = stringResource(R.string.stat_spread),
-                    value = String.format("%.3f%%", spreadPercent),
-                    valueColor = palette.textPrimary
-                )
+                add(Triple(stringResource(R.string.stat_spread), String.format("%.3f%%", spreadPercent), palette.textPrimary))
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            tiles.chunked(2).forEach { pair ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    pair.forEach { (label, value, color) ->
+                        MetricTile(label = label, value = value, valueColor = color, modifier = Modifier.weight(1f))
+                    }
+                    if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                }
             }
             if (usdKrwRate > 0.0) {
-                MetricTile(
-                    label = stringResource(R.string.stat_usd_krw),
-                    value = "₩${String.format("%,.0f", usdKrwRate)}",
-                    valueColor = palette.textSecondary
+                Text(
+                    text = "${stringResource(R.string.stat_usd_krw)} ₩${String.format("%,.0f", usdKrwRate)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 11.sp,
+                    color = palette.textTertiary
                 )
             }
         }
@@ -744,11 +753,12 @@ private fun HeroCoinHeaderCard(
 private fun MetricTile(
     label: String,
     value: String,
-    valueColor: Color
+    valueColor: Color,
+    modifier: Modifier = Modifier
 ) {
     val palette = LocalMacPalette.current
     Column(
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(10.dp))
             .background(palette.elevatedSurface)
             .border(1.dp, palette.border, RoundedCornerShape(10.dp))
@@ -808,7 +818,8 @@ private fun InspectorSection(
             onItemSelected = onSelectTab,
             tagPrefix = "inspector_tab",
             modifier = Modifier.fillMaxWidth(),
-            itemPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+            itemPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            equalWidth = true
         )
 
         when (activeTab) {

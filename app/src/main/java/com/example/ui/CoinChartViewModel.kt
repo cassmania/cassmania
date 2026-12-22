@@ -21,16 +21,24 @@ import com.example.data.repository.CryptoRepository
 import com.example.data.repository.StreamEvent
 import com.example.util.TechnicalIndicatorData
 import com.example.util.TechnicalIndicators
+import com.example.util.BacktestReport
+import com.example.util.IndicatorBacktest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class DashboardUiState(
     val exchange: ExchangeSource = ExchangeSource.BINANCE,
@@ -58,6 +66,8 @@ data class DashboardUiState(
     val isLoadingCatalog: Boolean = false,
     val candles: List<Candle> = emptyList(),
     val indicators: TechnicalIndicatorData = TechnicalIndicatorData(),
+    /** 차트에 보이는 '추천 지표' 한 줄. 새 봉이 생기거나 과거를 더 불러올 때만 다시 채점한다. */
+    val backtest: BacktestReport? = null,
     val orderBook: OrderBookState = OrderBookState(),
     val recentTrades: List<TradeTick> = emptyList(),
     val usdKrwRate: Double = 0.0,
@@ -118,9 +128,26 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
     private var streamJob: Job? = null
     private var pollingJob: Job? = null
     private var chartJob: Job? = null
+    private var flushJob: Job? = null
+    private var backtestJob: Job? = null
+    @Volatile private var backtestKey: Triple<Int, Long, Timeframe>? = null
 
-    private var latestUpbitBtcKrw: Double = 0.0
-    private var latestBinanceBtcUsdt: Double = 0.0
+    @Volatile private var latestUpbitBtcKrw: Double = 0.0
+    @Volatile private var latestBinanceBtcUsdt: Double = 0.0
+
+    /**
+     * 실시간 이벤트(체결·시세·호가)를 바로 화면에 반영하지 않고 모아 두었다가
+     * FLUSH_MS 마다 한 번에 반영한다. 예전에는 체결 한 건마다 지표 전체를 다시 계산하고
+     * 화면 전체를 다시 그려서(BTC 는 초당 수십 번) 메인 스레드가 막혔다.
+     */
+    private val pendingLock = Any()
+    private val pendingTickers = LinkedHashMap<String, CoinTicker>()
+    private val pendingTrades = ArrayList<TradeTick>()
+    private var pendingTradeSymbol: String? = null
+    private var pendingOrderBook: Pair<String, OrderBookState>? = null
+
+    /** 화면이 보이는 동안만 실시간 연결을 유지한다(백그라운드 배터리·데이터 절약). */
+    private var pipelineActive = false
 
     init {
         viewModelScope.launch {
@@ -145,6 +172,35 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
             }
             startMarketPipeline()
             observeSettingsUpdates()
+            observeVisibility()
+        }
+    }
+
+    /**
+     * 화면이 uiState 를 구독하는 동안(앱이 보이는 동안)만 웹소켓·폴링을 돌린다.
+     * collectAsStateWithLifecycle 은 앱이 뒤로 가면 구독을 끊으므로 구독자 수로 알 수 있다.
+     * 화면 회전처럼 잠깐 끊기는 경우는 5초 기다려 무시한다.
+     */
+    @OptIn(FlowPreview::class)
+    private fun observeVisibility() {
+        viewModelScope.launch {
+            _uiState.subscriptionCount
+                .map { it > 0 }
+                .distinctUntilChanged()
+                .debounce { visible -> if (visible) 0L else 5_000L }
+                .collect { visible ->
+                    if (visible && !pipelineActive) {
+                        refreshNow()
+                        startAuxiliaryPolling()
+                        startFlushLoop()
+                        pipelineActive = true
+                    } else if (!visible && pipelineActive) {
+                        streamJob?.cancel()
+                        pollingJob?.cancel()
+                        flushJob?.cancel()
+                        pipelineActive = false
+                    }
+                }
         }
     }
 
@@ -176,10 +232,13 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
         loadInitialSnapshot(state.exchange, state.selectedSymbol, state.timeframe)
         connectWebSocket(state.exchange, state.selectedSymbol)
         startAuxiliaryPolling()
+        startFlushLoop()
+        pipelineActive = true
     }
 
     fun selectExchange(exchange: ExchangeSource) {
         if (_uiState.value.exchange == exchange) return
+        clearPending()
         _uiState.update {
             it.copy(
                 exchange = exchange,
@@ -187,6 +246,7 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
                 marketCatalog = emptyList(),
                 candles = emptyList(),
                 indicators = TechnicalIndicatorData(),
+                backtest = null,
                 orderBook = OrderBookState(),
                 recentTrades = emptyList(),
                 isLoadingMarkets = true,
@@ -240,11 +300,13 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectSymbol(symbol: String) {
         if (_uiState.value.selectedSymbol == symbol) return
+        clearPending()
         _uiState.update {
             it.copy(
                 selectedSymbol = symbol,
                 candles = emptyList(),
                 indicators = TechnicalIndicatorData(),
+                backtest = null,
                 orderBook = OrderBookState(),
                 recentTrades = emptyList(),
                 isLoadingChart = true,
@@ -259,7 +321,7 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectTimeframe(timeframe: Timeframe) {
         if (_uiState.value.timeframe == timeframe) return
-        _uiState.update { it.copy(timeframe = timeframe, isLoadingChart = true) }
+        _uiState.update { it.copy(timeframe = timeframe, isLoadingChart = true, backtest = null) }
         val s = _uiState.value
         loadCandlesOnly(s.exchange, s.selectedSymbol, timeframe)
     }
@@ -353,6 +415,14 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
         connectWebSocket(s.exchange, s.selectedSymbol)
     }
 
+    /** 무거운 지표 계산은 메인 스레드 밖에서 한다. */
+    private suspend fun indicatorsFor(candles: List<Candle>): TechnicalIndicatorData =
+        withContext(Dispatchers.Default) { TechnicalIndicators.calculateAll(candles) }
+
+    /**
+     * 첫 화면: 응답이 오는 대로 하나씩 화면에 반영한다.
+     * 예전에는 시세·봉·호가·체결·환율 다섯 가지가 모두 올 때까지 기다려서 가장 느린 응답(환율 등)만큼 늦게 떴다.
+     */
     private fun loadInitialSnapshot(
         exchange: ExchangeSource,
         symbol: String,
@@ -360,57 +430,81 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
     ) {
         chartJob?.cancel()
         chartJob = viewModelScope.launch {
-            val tickersDeferred = async { runCatching { repository.fetchAllTickers(exchange) } }
-            val candlesDeferred = async { runCatching { repository.fetchCandles(exchange, symbol, timeframe) } }
-            val bookDeferred = async { runCatching { repository.fetchOrderBook(exchange, symbol) } }
-            val tradesDeferred = async { runCatching { repository.fetchRecentTrades(exchange, symbol) } }
-            val crossDeferred = async { runCatching { repository.fetchUsdKrwRateAndBtcCross() } }
+            fun stillCurrent(st: DashboardUiState) =
+                st.exchange == exchange && st.selectedSymbol == symbol && st.timeframe == timeframe
 
-            val tickersResult = tickersDeferred.await()
-            val candlesResult = candlesDeferred.await()
-            val bookResult = bookDeferred.await()
-            val tradesResult = tradesDeferred.await()
-            val crossResult = crossDeferred.await()
-
-            crossResult.getOrNull()?.let { (fx, cross) ->
-                if (cross != null) {
-                    latestUpbitBtcKrw = cross.first
-                    latestBinanceBtcUsdt = cross.second
+            val tickersJob = launch {
+                val result = runCatching { repository.fetchAllTickers(exchange) }
+                _uiState.update { state ->
+                    if (state.exchange != exchange) return@update state
+                    val fetched = result.getOrNull()
+                    val newTickers: Map<String, CoinTicker> = fetched?.associate { ticker ->
+                        val existing = state.tickers[ticker.symbol]
+                        val spark = existing?.sparkline?.takeIf { it.isNotEmpty() } ?: listOf(ticker.price)
+                        ticker.symbol to ticker.copy(sparkline = spark)
+                    } ?: state.tickers
+                    val withSpark = if (state.candles.isNotEmpty() && newTickers.containsKey(symbol)) {
+                        newTickers.toMutableMap().apply {
+                            this[symbol] = this[symbol]!!.copy(sparkline = state.candles.takeLast(24).map { it.close })
+                        }
+                    } else newTickers
+                    state.copy(
+                        tickers = withSpark,
+                        isLoadingMarkets = false,
+                        errorMessage = if (fetched == null && state.candles.isEmpty()) NETWORK_ERROR else state.errorMessage,
+                        lastSyncTimeMs = System.currentTimeMillis()
+                    )
                 }
-                updateFxAndKimchi(fx)
             }
-
-            _uiState.update { state ->
-                val newTickers: Map<String, CoinTicker> = tickersResult.getOrNull()?.associate { ticker ->
-                    val existing = state.tickers[ticker.symbol]
-                    val spark = existing?.sparkline?.takeIf { it.isNotEmpty() } ?: listOf(ticker.price)
-                    ticker.symbol to ticker.copy(sparkline = spark)
-                } ?: state.tickers
-
-                val candles = candlesResult.getOrNull() ?: state.candles
-                val updatedWithSpark = if (candles.isNotEmpty() && newTickers.containsKey(symbol)) {
-                    val sparkPoints = candles.takeLast(24).map { it.close }
-                    newTickers.toMutableMap().apply {
-                        this[symbol] = this[symbol]!!.copy(sparkline = sparkPoints)
+            val candlesJob = launch {
+                val candles = runCatching { repository.fetchCandles(exchange, symbol, timeframe) }.getOrNull()
+                if (candles == null) {
+                    _uiState.update { st ->
+                        if (!stillCurrent(st)) st
+                        else st.copy(
+                            isLoadingChart = false,
+                            errorMessage = if (st.tickers.isEmpty()) NETWORK_ERROR else st.errorMessage
+                        )
                     }
-                } else {
-                    newTickers
+                    return@launch
                 }
-
-                val anyFailed = tickersResult.isFailure && candlesResult.isFailure
-                state.copy(
-                    tickers = updatedWithSpark,
-                    candles = candles,
-                    indicators = TechnicalIndicators.calculateAll(candles),
-                    historyExhausted = false,
-                    orderBook = bookResult.getOrNull() ?: state.orderBook,
-                    recentTrades = tradesResult.getOrNull() ?: state.recentTrades,
-                    isLoadingMarkets = false,
-                    isLoadingChart = false,
-                    errorMessage = if (anyFailed) "네트워크 연결을 확인하고 다시 시도해주세요." else null,
-                    lastSyncTimeMs = System.currentTimeMillis()
-                )
+                val ind = indicatorsFor(candles)
+                _uiState.update { state ->
+                    if (!stillCurrent(state)) return@update state
+                    val tickers = state.tickers[symbol]?.let { t ->
+                        state.tickers + (symbol to t.copy(sparkline = candles.takeLast(24).map { it.close }))
+                    } ?: state.tickers
+                    state.copy(
+                        tickers = tickers,
+                        candles = candles,
+                        indicators = ind,
+                        historyExhausted = false,
+                        isLoadingChart = false,
+                        errorMessage = null,
+                        lastSyncTimeMs = System.currentTimeMillis()
+                    )
+                }
+                scheduleBacktest()
             }
+            launch {
+                val book = runCatching { repository.fetchOrderBook(exchange, symbol) }.getOrNull() ?: return@launch
+                _uiState.update { if (it.exchange == exchange && it.selectedSymbol == symbol) it.copy(orderBook = book) else it }
+            }
+            launch {
+                val trades = runCatching { repository.fetchRecentTrades(exchange, symbol) }.getOrNull() ?: return@launch
+                _uiState.update { if (it.exchange == exchange && it.selectedSymbol == symbol) it.copy(recentTrades = trades) else it }
+            }
+            launch {
+                runCatching { repository.fetchUsdKrwRateAndBtcCross() }.getOrNull()?.let { (fx, cross) ->
+                    if (cross != null) {
+                        latestUpbitBtcKrw = cross.first
+                        latestBinanceBtcUsdt = cross.second
+                    }
+                    updateFxAndKimchi(fx)
+                }
+            }
+            tickersJob.join()
+            candlesJob.join()
         }
     }
 
@@ -426,13 +520,16 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
             val bookDeferred = async { runCatching { repository.fetchOrderBook(exchange, symbol) } }
             val tradesDeferred = async { runCatching { repository.fetchRecentTrades(exchange, symbol) } }
 
-            val singleTicker = tickerDeferred.await()
             val candles = candlesDeferred.await().getOrNull()
+            val ind = candles?.let { indicatorsFor(it) }
+            val singleTicker = tickerDeferred.await()
             val book = bookDeferred.await().getOrNull()
             val trades = tradesDeferred.await().getOrNull()
 
             _uiState.update { state ->
-                val finalCandles = candles ?: state.candles
+                if (state.selectedSymbol != symbol || state.exchange != exchange || state.timeframe != timeframe) {
+                    return@update state
+                }
                 val updatedTickers = state.tickers.toMutableMap()
                 if (singleTicker != null) {
                     val spark = if (!candles.isNullOrEmpty()) candles.takeLast(24).map { it.close }
@@ -445,8 +542,8 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 state.copy(
                     tickers = updatedTickers,
-                    candles = finalCandles,
-                    indicators = TechnicalIndicators.calculateAll(finalCandles),
+                    candles = candles ?: state.candles,
+                    indicators = ind ?: state.indicators,
                     historyExhausted = false,
                     orderBook = book ?: state.orderBook,
                     recentTrades = trades ?: state.recentTrades,
@@ -454,6 +551,7 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
                     lastSyncTimeMs = System.currentTimeMillis()
                 )
             }
+            scheduleBacktest()
         }
     }
 
@@ -465,15 +563,19 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
         chartJob?.cancel()
         chartJob = viewModelScope.launch {
             val candles = runCatching { repository.fetchCandles(exchange, symbol, timeframe) }.getOrNull()
+            val ind = candles?.let { indicatorsFor(it) }
             _uiState.update { state ->
-                val finalCandles = candles ?: state.candles
+                if (state.selectedSymbol != symbol || state.exchange != exchange || state.timeframe != timeframe) {
+                    return@update state
+                }
                 state.copy(
-                    candles = finalCandles,
-                    indicators = TechnicalIndicators.calculateAll(finalCandles),
+                    candles = candles ?: state.candles,
+                    indicators = ind ?: state.indicators,
                     historyExhausted = false,
                     isLoadingChart = false
                 )
             }
+            scheduleBacktest()
         }
     }
 
@@ -492,26 +594,71 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
             val older = runCatching {
                 repository.fetchCandles(s.exchange, s.selectedSymbol, s.timeframe, batch, before = oldest)
             }.getOrNull()
+            val current = _uiState.value
+            val same = current.exchange == s.exchange && current.selectedSymbol == s.selectedSymbol &&
+                current.timeframe == s.timeframe && current.candles.firstOrNull()?.timestampMs == oldest
+            if (!same || older == null) { // 실패면 다음에 다시
+                _uiState.update { it.copy(isLoadingOlder = false) }
+                return@launch
+            }
+            val fresh = older.filter { it.timestampMs < oldest }
+            if (fresh.isEmpty()) {
+                _uiState.update { it.copy(isLoadingOlder = false, historyExhausted = true) }
+                return@launch
+            }
+            val merged = (fresh + current.candles).takeLast(MAX_CANDLES)
+            val ind = indicatorsFor(merged)
             _uiState.update { st ->
                 // 그 사이 종목·봉·거래소가 바뀌었으면 버린다
-                val same = st.exchange == s.exchange && st.selectedSymbol == s.selectedSymbol &&
-                    st.timeframe == s.timeframe && st.candles.firstOrNull()?.timestampMs == oldest
-                if (!same || older == null) return@update st.copy(isLoadingOlder = false) // 실패면 다음에 다시
-                val fresh = older.filter { it.timestampMs < oldest }
-                if (fresh.isEmpty()) return@update st.copy(isLoadingOlder = false, historyExhausted = true)
-                val merged = (fresh + st.candles).takeLast(MAX_CANDLES)
+                if (st.candles.firstOrNull()?.timestampMs != oldest || st.timeframe != s.timeframe ||
+                    st.selectedSymbol != s.selectedSymbol || st.exchange != s.exchange
+                ) {
+                    return@update st.copy(isLoadingOlder = false)
+                }
+                // 기다리는 사이 들어온 실시간 봉(맨 뒤)은 지금 값을 살린다
+                val live = st.candles.lastOrNull()
+                val finalCandles = if (live != null && merged.lastOrNull()?.timestampMs == live.timestampMs) {
+                    merged.dropLast(1) + live
+                } else merged
                 st.copy(
-                    candles = merged,
-                    indicators = TechnicalIndicators.calculateAll(merged),
+                    candles = finalCandles,
+                    indicators = if (finalCandles.last() === merged.last()) ind else TechnicalIndicators.calculateAll(finalCandles),
                     isLoadingOlder = false
                 )
+            }
+            scheduleBacktest()
+        }
+    }
+
+    /** 추천 지표 채점은 새 봉이 생기거나 과거를 더 불러왔을 때만 백그라운드에서 다시 한다. */
+    private fun scheduleBacktest() {
+        viewModelScope.launch(Dispatchers.Main.immediate) { scheduleBacktestOnMain() }
+    }
+
+    private fun scheduleBacktestOnMain() {
+        val s = _uiState.value
+        if (s.candles.size < 60) return
+        val key = Triple(s.candles.size, s.candles.first().timestampMs, s.timeframe)
+        if (key == backtestKey && s.backtest != null) return
+        backtestKey = key
+        backtestJob?.cancel()
+        backtestJob = viewModelScope.launch {
+            val candles = s.candles
+            val ind = s.indicators
+            val report = withContext(Dispatchers.Default) {
+                IndicatorBacktest.run(candles, ind, horizon = 10, feePct = s.exchange.roundTripFeePct)
+            }
+            _uiState.update { st ->
+                if (st.timeframe == s.timeframe && st.selectedSymbol == s.selectedSymbol && st.exchange == s.exchange) {
+                    st.copy(backtest = report)
+                } else st
             }
         }
     }
 
     private fun connectWebSocket(exchange: ExchangeSource, symbol: String) {
         streamJob?.cancel()
-        streamJob = viewModelScope.launch {
+        streamJob = viewModelScope.launch(Dispatchers.Default) {
             var backoffMs = 2_000L
             while (isActive) {
                 _uiState.update {
@@ -534,18 +681,18 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
                                 it.copy(connectionStatus = ConnectionStatus.RECONNECTING)
                             }
                         }
-                        is StreamEvent.TickerUpdate -> {
-                            applyTickerUpdate(exchange, event.ticker)
+                        is StreamEvent.TickerUpdate -> synchronized(pendingLock) {
+                            pendingTickers[event.ticker.symbol] = event.ticker
                         }
-                        is StreamEvent.TradeUpdate -> {
-                            if (event.symbol == _uiState.value.selectedSymbol) {
-                                applyTradeUpdate(event.trade)
+                        is StreamEvent.TradeUpdate -> synchronized(pendingLock) {
+                            if (pendingTradeSymbol != event.symbol) {
+                                pendingTrades.clear()
+                                pendingTradeSymbol = event.symbol
                             }
+                            pendingTrades += event.trade
                         }
-                        is StreamEvent.OrderBookUpdate -> {
-                            if (event.symbol == _uiState.value.selectedSymbol) {
-                                _uiState.update { it.copy(orderBook = event.orderBook) }
-                            }
+                        is StreamEvent.OrderBookUpdate -> synchronized(pendingLock) {
+                            pendingOrderBook = event.symbol to event.orderBook
                         }
                     }
                 }
@@ -553,6 +700,108 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
                 backoffMs = (backoffMs * 2).coerceAtMost(10_000L)
             }
         }
+    }
+
+    private fun clearPending() = synchronized(pendingLock) {
+        pendingTickers.clear()
+        pendingTrades.clear()
+        pendingTradeSymbol = null
+        pendingOrderBook = null
+    }
+
+    private fun startFlushLoop() {
+        flushJob?.cancel()
+        flushJob = viewModelScope.launch(Dispatchers.Default) {
+            while (isActive) {
+                delay(FLUSH_MS)
+                flushPending()
+            }
+        }
+    }
+
+    /** 모아 둔 실시간 이벤트를 한 번에 반영하고, 봉이 바뀌었으면 지표를 한 번만 다시 계산한다. */
+    private fun flushPending() {
+        val tickers: List<CoinTicker>
+        val trades: List<TradeTick>
+        val tradeSymbol: String?
+        val book: Pair<String, OrderBookState>?
+        synchronized(pendingLock) {
+            if (pendingTickers.isEmpty() && pendingTrades.isEmpty() && pendingOrderBook == null) return
+            tickers = pendingTickers.values.toList()
+            trades = pendingTrades.toList()
+            tradeSymbol = pendingTradeSymbol
+            book = pendingOrderBook
+            pendingTickers.clear()
+            pendingTrades.clear()
+            pendingOrderBook = null
+        }
+        val exchange = _uiState.value.exchange
+        tickers.firstOrNull { it.symbol == "BTC" }?.let {
+            if (exchange == ExchangeSource.UPBIT) latestUpbitBtcKrw = it.price else latestBinanceBtcUsdt = it.price
+        }
+
+        var candlesChanged: List<Candle>? = null
+        _uiState.update { state ->
+            candlesChanged = null
+            var updatedMap = state.tickers
+            if (tickers.isNotEmpty()) {
+                val m = state.tickers.toMutableMap()
+                for (incoming in tickers) {
+                    val prev = m[incoming.symbol]
+                    val direction = when {
+                        prev == null || prev.price <= 0.0 -> 0
+                        incoming.price > prev.price -> 1
+                        incoming.price < prev.price -> -1
+                        else -> prev.priceDirection
+                    }
+                    val spark = buildList {
+                        if (prev != null && prev.sparkline.isNotEmpty()) addAll(prev.sparkline.takeLast(23))
+                        if (lastOrNull() != incoming.price) add(incoming.price)
+                    }
+                    m[incoming.symbol] = incoming.copy(sparkline = spark, priceDirection = direction)
+                }
+                updatedMap = m
+            }
+
+            // 고른 종목의 체결과 시세를 시간 순으로 현재 봉에 반영(복사는 한 번만)
+            var candles = state.candles
+            val selectedTrades = if (tradeSymbol == state.selectedSymbol) trades else emptyList()
+            val selectedTicker = tickers.firstOrNull { it.symbol == state.selectedSymbol }
+            if (candles.isNotEmpty() && (selectedTrades.isNotEmpty() || selectedTicker != null)) {
+                val work = ArrayList(candles)
+                for (t in selectedTrades) {
+                    mergeLivePrice(work, t.price, t.timestampMs, state.timeframe, t.size)
+                }
+                if (selectedTicker != null && selectedTicker.lastUpdatedMs >= (selectedTrades.lastOrNull()?.timestampMs ?: 0L)) {
+                    mergeLivePrice(work, selectedTicker.price, selectedTicker.lastUpdatedMs, state.timeframe, 0.0)
+                }
+                if (work.size > MAX_CANDLES) work.subList(0, work.size - MAX_CANDLES).clear()
+                if (work != candles) {
+                    candles = work
+                    candlesChanged = work
+                }
+            }
+
+            val updatedTrades = if (selectedTrades.isNotEmpty()) {
+                (selectedTrades.asReversed() + state.recentTrades).distinctBy { it.id }.take(30)
+            } else state.recentTrades
+
+            val newBook = if (book != null && book.first == state.selectedSymbol) book.second else state.orderBook
+
+            state.copy(
+                tickers = updatedMap,
+                candles = candles,
+                recentTrades = updatedTrades,
+                orderBook = newBook,
+                kimchiPremiumPercent = computeKimchiPremium(state.usdKrwRate) ?: state.kimchiPremiumPercent,
+                lastSyncTimeMs = System.currentTimeMillis()
+            )
+        }
+
+        val changed = candlesChanged ?: return
+        val ind = TechnicalIndicators.calculateAll(changed)
+        _uiState.update { if (it.candles === changed) it.copy(indicators = ind) else it }
+        if (backtestKey?.first != changed.size) scheduleBacktest()
     }
 
     private fun startAuxiliaryPolling() {
@@ -567,6 +816,7 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
                     val tickers = runCatching { repository.fetchAllTickers(state.exchange) }.getOrNull()
                     if (!tickers.isNullOrEmpty()) {
                         _uiState.update { curr ->
+                            if (curr.exchange != state.exchange) return@update curr
                             val merged = curr.tickers.toMutableMap()
                             tickers.forEach { t ->
                                 val prev = merged[t.symbol]
@@ -603,136 +853,12 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    private fun applyTickerUpdate(exchange: ExchangeSource, incoming: CoinTicker) {
-        if (incoming.symbol == "BTC") {
-            if (exchange == ExchangeSource.UPBIT) latestUpbitBtcKrw = incoming.price
-            else latestBinanceBtcUsdt = incoming.price
-        }
-
-        _uiState.update { state ->
-            val prev = state.tickers[incoming.symbol]
-            val direction = when {
-                prev == null || prev.price <= 0.0 -> 0
-                incoming.price > prev.price -> 1
-                incoming.price < prev.price -> -1
-                else -> prev.priceDirection
-            }
-            val nextSparkline = buildList {
-                if (prev != null && prev.sparkline.isNotEmpty()) {
-                    addAll(prev.sparkline.takeLast(23))
-                }
-                if (lastOrNull() != incoming.price) {
-                    add(incoming.price)
-                }
-            }
-            val updatedMap = state.tickers.toMutableMap()
-            updatedMap[incoming.symbol] = incoming.copy(
-                sparkline = nextSparkline,
-                priceDirection = direction
-            )
-
-            val updatedCandles = if (incoming.symbol == state.selectedSymbol && state.candles.isNotEmpty()) {
-                mergeLivePriceIntoCandles(
-                    candles = state.candles,
-                    livePrice = incoming.price,
-                    timestampMs = incoming.lastUpdatedMs,
-                    bucketMs = state.timeframe.effectiveMillis(exchange),
-                    deltaVolume = 0.0
-                )
-            } else {
-                state.candles
-            }
-
-            val updatedIndicators = if (updatedCandles !== state.candles) {
-                TechnicalIndicators.calculateAll(updatedCandles)
-            } else {
-                state.indicators
-            }
-
-            val kimchi = computeKimchiPremium(state.usdKrwRate)
-
-            state.copy(
-                tickers = updatedMap,
-                candles = updatedCandles,
-                indicators = updatedIndicators,
-                kimchiPremiumPercent = kimchi ?: state.kimchiPremiumPercent,
-                lastSyncTimeMs = System.currentTimeMillis()
-            )
-        }
-    }
-
-    private fun applyTradeUpdate(trade: TradeTick) {
-        _uiState.update { state ->
-            val updatedTrades = (listOf(trade) + state.recentTrades)
-                .distinctBy { it.id }
-                .take(30)
-
-            val updatedCandles = if (state.candles.isNotEmpty()) {
-                mergeLivePriceIntoCandles(
-                    candles = state.candles,
-                    livePrice = trade.price,
-                    timestampMs = trade.timestampMs,
-                    bucketMs = state.timeframe.effectiveMillis(state.exchange),
-                    deltaVolume = trade.size
-                )
-            } else {
-                state.candles
-            }
-
-            val updatedIndicators = if (updatedCandles !== state.candles) {
-                TechnicalIndicators.calculateAll(updatedCandles)
-            } else {
-                state.indicators
-            }
-
-            state.copy(
-                recentTrades = updatedTrades,
-                candles = updatedCandles,
-                indicators = updatedIndicators,
-                lastSyncTimeMs = System.currentTimeMillis()
-            )
-        }
-    }
-
-    private fun mergeLivePriceIntoCandles(
-        candles: List<Candle>,
-        livePrice: Double,
-        timestampMs: Long,
-        bucketMs: Long,
-        deltaVolume: Double
-    ): List<Candle> {
-        if (candles.isEmpty() || livePrice <= 0.0) return candles
-        val last = candles.last()
-        val currentBucket = (timestampMs / bucketMs) * bucketMs
-        val lastBucket = (last.timestampMs / bucketMs) * bucketMs
-        return if (currentBucket > lastBucket) {
-            val newCandle = Candle(
-                timestampMs = currentBucket,
-                open = last.close,
-                high = maxOf(last.close, livePrice),
-                low = minOf(last.close, livePrice),
-                close = livePrice,
-                volume = deltaVolume
-            )
-            (candles.drop(1) + newCandle)
-        } else {
-            val updatedLast = last.copy(
-                high = maxOf(last.high, livePrice),
-                low = minOf(last.low, livePrice),
-                close = livePrice,
-                volume = last.volume + deltaVolume
-            )
-            candles.dropLast(1) + updatedLast
-        }
-    }
-
     private fun updateFxAndKimchi(fx: Double) {
-        val validFx = if (fx > 0.0) fx else _uiState.value.usdKrwRate
-        val kimchi = computeKimchiPremium(validFx)
         _uiState.update {
+            val validFx = if (fx > 0.0) fx else it.usdKrwRate
             it.copy(
                 usdKrwRate = validFx,
-                kimchiPremiumPercent = kimchi ?: it.kimchiPremiumPercent
+                kimchiPremiumPercent = computeKimchiPremium(validFx) ?: it.kimchiPremiumPercent
             )
         }
     }
@@ -749,8 +875,48 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
         streamJob?.cancel()
         pollingJob?.cancel()
         chartJob?.cancel()
+        flushJob?.cancel()
+        backtestJob?.cancel()
     }
 }
 
-/** 메모리·계산량 상한: 일봉 약 13년, 5분봉 약 17일 */
+/**
+ * 체결 한 건을 봉 목록(맨 뒤가 진행 중인 봉)에 반영한다. 목록을 그 자리에서 고친다.
+ * 봉 경계는 거래소와 같게 계산한다(주봉=월요일, 월봉=1일 UTC).
+ */
+internal fun mergeLivePrice(
+    candles: MutableList<Candle>,
+    livePrice: Double,
+    timestampMs: Long,
+    timeframe: Timeframe,
+    deltaVolume: Double
+) {
+    if (candles.isEmpty() || livePrice <= 0.0) return
+    val last = candles.last()
+    val currentBucket = timeframe.bucketStart(timestampMs)
+    val lastBucket = timeframe.bucketStart(last.timestampMs)
+    when {
+        currentBucket > lastBucket -> candles += Candle(
+            timestampMs = currentBucket,
+            open = last.close,
+            high = maxOf(last.close, livePrice),
+            low = minOf(last.close, livePrice),
+            close = livePrice,
+            volume = deltaVolume
+        )
+        currentBucket == lastBucket -> candles[candles.lastIndex] = last.copy(
+            high = maxOf(last.high, livePrice),
+            low = minOf(last.low, livePrice),
+            close = livePrice,
+            volume = last.volume + deltaVolume
+        )
+        // 이미 지난 봉 시각의 늦게 온 체결은 버린다(현재 봉 값을 망치지 않게)
+        else -> Unit
+    }
+}
+
+/** 메모리·계산량 상한: 일봉 약 13년, 1시간봉 약 7개월 */
 private const val MAX_CANDLES = 5000
+/** 실시간 이벤트를 모아 화면에 반영하는 주기. 초당 4번이면 눈으로는 즉시 반영과 구분되지 않는다. */
+private const val FLUSH_MS = 250L
+private const val NETWORK_ERROR = "네트워크 연결을 확인하고 다시 시도해주세요."

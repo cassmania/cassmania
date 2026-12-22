@@ -127,7 +127,8 @@ fun MacPreferencesDialog(
                     labelProvider = { it.label },
                     onItemSelected = onSelectTheme,
                     tagPrefix = "theme_mode",
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    equalWidth = true
                 )
             }
 

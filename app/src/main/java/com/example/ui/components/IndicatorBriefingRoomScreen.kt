@@ -7,6 +7,11 @@ import androidx.compose.runtime.setValue
 import kotlin.math.roundToInt
 import com.example.util.IndicatorBacktest
 import com.example.util.BacktestResult
+import com.example.util.BacktestReport
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberUpdatedState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -89,7 +94,8 @@ fun IndicatorBriefingRoomScreen(
     BackHandler(onBack = onClose)
 
     val report = remember(
-        coin.symbol, exchange, timeframe, ticker?.price, candles.size, candles.lastOrNull()?.close, kimchiPremiumPercent
+        coin.symbol, exchange, timeframe, ticker?.price, candles.size, candles.lastOrNull()?.close, kimchiPremiumPercent,
+        System.identityHashCode(indicators)
     ) {
         IndicatorBriefingEngine.generateReport(
             symbol = coin.symbol,
@@ -223,6 +229,7 @@ fun IndicatorBriefingRoomScreen(
                     )
 
                     BacktestRecommendationCard(
+                        feePct = exchange.roundTripFeePct,
                         candles = candles,
                         indicators = indicators,
                         timeframe = timeframe,
@@ -529,6 +536,7 @@ private fun IndicatorBriefingDetailCard(
 /** 보조지표마다 불러온 차트 전체에 신호를 대입해 채점하고 순위를 보여 준다. */
 @Composable
 private fun BacktestRecommendationCard(
+    feePct: Double,
     candles: List<Candle>,
     indicators: TechnicalIndicatorData,
     timeframe: Timeframe,
@@ -538,8 +546,13 @@ private fun BacktestRecommendationCard(
 ) {
     val palette = LocalMacPalette.current
     var horizon by remember { mutableIntStateOf(10) }
-    val report = remember(candles.size, candles.firstOrNull()?.timestampMs, timeframe, horizon) {
-        if (candles.size >= 60) IndicatorBacktest.run(candles, indicators, horizon) else null
+    val latestCandles by rememberUpdatedState(candles)
+    val latestIndicators by rememberUpdatedState(indicators)
+    // 채점은 메인 스레드 밖에서 한다(5천 봉이면 화면이 잠깐 멈출 수 있었다)
+    val report by produceState<BacktestReport?>(null, candles.size, candles.firstOrNull()?.timestampMs, timeframe, horizon, feePct) {
+        val c = latestCandles
+        val ind = latestIndicators
+        value = if (c.size >= 60) withContext(Dispatchers.Default) { IndicatorBacktest.run(c, ind, horizon, feePct) } else null
     }
     Column(
         modifier = Modifier
@@ -558,8 +571,10 @@ private fun BacktestRecommendationCard(
             color = palette.textPrimary
         )
         Text(
-            text = "불러온 ${candles.size}봉에 지표별 매수·매도 신호를 대입해, 신호 뒤 ${horizon}봉 지나 방향이 맞았는지 셌습니다. " +
-                "'기준'은 같은 기간 아무 때나 같은 방향으로 들어갔을 때의 적중률이고, 순위는 표본 수까지 따진 보수적 우위(95% 신뢰 하한 − 기준)로 매깁니다.",
+            text = "불러온 ${candles.size}봉(진행 중인 마지막 봉 제외)에 지표별 매수·매도 신호를 대입해, 신호 뒤 ${horizon}봉 지나 방향이 맞았는지 셌습니다. " +
+                "'무작위'는 같은 기간 아무 때나 같은 방향으로 들어갔을 때의 적중률입니다. " +
+                "추천은 ① 신호 20회 이상 ② 지표 8개를 동시에 비교한 만큼 엄격하게 잡은 신뢰 하한이 무작위보다 높음 " +
+                "③ 기간 앞·뒤 절반 모두 무작위보다 높음 ④ 왕복 수수료 ${"%.1f".format(feePct)}%를 빼고도 평균 수익이 플러스, 네 가지를 모두 넘을 때만 합니다.",
             style = MaterialTheme.typography.bodySmall,
             color = palette.textSecondary
         )
@@ -575,21 +590,28 @@ private fun BacktestRecommendationCard(
             )
         }
         if (report == null) {
-            Text("봉이 60개 이상 있어야 검증할 수 있습니다.", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+            Text(
+                if (candles.size >= 60) "채점하는 중…" else "봉이 60개 이상 있어야 검증할 수 있습니다.",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textSecondary
+            )
         } else {
-            val best = report.best
+            val best = report!!.best
+            val rec = report!!.recommended
             Text(
                 text = when {
-                    best == null -> "신호가 충분히 나온 지표가 없습니다. 과거 데이터를 더 불러오세요."
-                    best.reliable -> "추천: ${best.name} — 기준보다 확실히 잘 맞았습니다."
-                    else -> "추천할 만큼 확실한 지표가 없습니다. 가장 나은 후보는 ${best.name}이지만 우연과 구분되지 않습니다."
+                    rec != null -> "추천: ${rec.name} — 네 가지 기준을 모두 넘었습니다."
+                    best == null -> "신호가 20회 넘게 나온 지표가 없습니다. 과거 데이터를 더 불러오세요."
+                    report!!.candidate != null -> "확정된 추천은 없습니다. 후보는 ${report!!.candidate!!.name}이지만 " +
+                        "지표 8개를 함께 비교한 기준으로는 아직 우연과 구분되지 않습니다."
+                    else -> "추천할 만큼 믿을 만한 지표가 없습니다. 8개 모두 무작위로 들어간 것과 구분되지 않습니다."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = if (best?.reliable == true) palette.accent else palette.textPrimary
+                color = if (rec != null) palette.accent else palette.textPrimary
             )
-            report.results.forEachIndexed { i, r ->
-                val top = i == 0 && r.samples >= BacktestResult.MIN_SAMPLES
+            report!!.results.forEachIndexed { i, r ->
+                val top = r.reliable && r === rec
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -614,11 +636,13 @@ private fun BacktestRecommendationCard(
                     if (r.samples > 0) {
                         val edgeP = r.edge * 100
                         val sig = when (r.lastSignal) { 1 -> "매수"; -1 -> "매도"; else -> "없음" }
+                        val halves = listOf(r.firstHalfHitRate, r.secondHalfHitRate)
+                            .joinToString(" / ") { v -> v?.let { "${(it * 100).roundToInt()}%" } ?: "-" }
                         Text(
-                            text = "기준 ${(r.baselineRate * 100).roundToInt()}% 대비 ${if (edgeP >= 0) "+" else ""}${"%.1f".format(edgeP)}%p · " +
-                                "평균 ${"%+.2f".format(r.avgReturnPct)}% · 마지막 신호 $sig" +
+                            text = "무작위 ${(r.baselineRate * 100).roundToInt()}% 대비 ${if (edgeP >= 0) "+" else ""}${"%.1f".format(edgeP)}%p · " +
+                                "앞/뒤 절반 $halves · 수수료 뺀 평균 ${"%+.2f".format(r.avgReturnPct)}% · 마지막 신호 $sig" +
                                 (if (r.lastSignalBarsAgo >= 0) " (${r.lastSignalBarsAgo}봉 전)" else "") +
-                                (if (r.samples < BacktestResult.MIN_SAMPLES) " · 표본 부족" else ""),
+                                (if (r.samples < BacktestResult.MIN_SAMPLES) " · 표본 부족(20회 미만)" else ""),
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.textSecondary
                         )
@@ -642,7 +666,7 @@ private fun BacktestRecommendationCard(
                 .testTag("bt_load_older")
         )
         Text(
-            text = "과거 성적이 앞으로를 보장하지 않습니다. 수수료·슬리피지는 빼지 않았습니다.",
+            text = "과거 성적이 앞으로를 보장하지 않습니다. 기본 수수료는 뺐지만 슬리피지·펀딩비는 빼지 않았습니다.",
             style = MaterialTheme.typography.labelSmall,
             color = palette.textTertiary
         )
