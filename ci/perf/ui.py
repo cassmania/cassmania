@@ -11,6 +11,11 @@ def dump():
     return None
 
 def find(root, text):
+    # 글자가 똑같은 것을 먼저 찾고(예: '4시간' 이 '24시간' 에 걸리지 않게), 없으면 포함하는 것을 찾는다
+    for n in root.iter("node"):
+        if (n.get("text") or "") == text or (n.get("content-desc") or "") == text:
+            x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))
+            return (x1 + x2) // 2, (y1 + y2) // 2
     for n in root.iter("node"):
         t = (n.get("text") or "") + "|" + (n.get("content-desc") or "")
         if text in t:

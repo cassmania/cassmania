@@ -338,12 +338,13 @@ fun InteractiveCoinChartCard(
         // 추천 지표(불러온 전체 기간에 대입해 채점) — 누르면 브리핑 룸에서 전체 순위
         backtest?.let { report ->
             val rec = report.recommended
-            val best = report.best
+            val cand = report.candidate
             val text = when {
                 rec != null -> "추천 지표 ${rec.name} · 적중 ${(rec.hitRate * 100).roundToInt()}% " +
                     "(${rec.samples}회, 무작위 ${(rec.baselineRate * 100).roundToInt()}%) ›"
-                best != null -> "믿을 만한 지표 없음 · 가장 나은 ${best.name} ${(best.hitRate * 100).roundToInt()}% " +
-                    "(${best.samples}회) vs 무작위 ${(best.baselineRate * 100).roundToInt()}% ›"
+                cand != null -> "확정된 추천 없음 · 후보 ${cand.name} ${(cand.hitRate * 100).roundToInt()}% " +
+                    "(${cand.samples}회, 무작위 ${(cand.baselineRate * 100).roundToInt()}%) — 우연일 수 있어요 ›"
+                report.best != null -> "믿을 만한 지표 없음 · 8개 모두 무작위로 들어간 것과 구분되지 않아요 ›"
                 else -> "신호가 20회 넘게 나온 지표가 아직 없어요 · 과거 봉을 더 불러오면 채점돼요 ›"
             }
             Text(

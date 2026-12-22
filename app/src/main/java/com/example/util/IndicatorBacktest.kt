@@ -57,6 +57,14 @@ data class BacktestReport(
     val best: BacktestResult? get() = results.firstOrNull { it.samples >= BacktestResult.MIN_SAMPLES }
     /** 추천 기준을 모두 넘은 지표. 없으면 null — '믿을 만한 지표 없음'으로 보여 준다. */
     val recommended: BacktestResult? get() = results.firstOrNull { it.reliable }
+    /**
+     * 추천까지는 못 갔지만 무작위보다 잘 맞았고(표본 20회↑), 앞·뒤 기간 모두 나았고, 수수료 뒤에도 플러스인 지표.
+     * 우연일 수 있다는 말과 함께 '후보'로만 보여 준다.
+     */
+    val candidate: BacktestResult?
+        get() = if (recommended != null) null else results.firstOrNull {
+            it.samples >= BacktestResult.MIN_SAMPLES && it.edge > 0.0 && it.stable && it.avgReturnPct > 0.0
+        }
 }
 
 fun wilsonLowerBound(hits: Int, n: Int, z: Double = 1.96): Double {

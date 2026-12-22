@@ -12,10 +12,11 @@ fun backtest(inp: String, h: Int, feePct: Double = 0.2) {
             it.secondHalfHitRate?.let { v -> "%.3f".format(v) } ?: "-", it.avgReturnPct, if (it.reliable) "예" else "아니오"))
     }
     val rec = r.recommended
-    val best = r.best
+    val cand = r.candidate
     println("화면 문구: " + when {
         rec != null -> "추천 지표 ${rec.name} · 적중 ${(rec.hitRate * 100).toInt()}% (${rec.samples}회, 무작위 ${(rec.baselineRate * 100).toInt()}%)"
-        best != null -> "믿을 만한 지표 없음 · 가장 나은 ${best.name} ${(best.hitRate * 100).toInt()}% (${best.samples}회) vs 무작위 ${(best.baselineRate * 100).toInt()}%"
+        cand != null -> "확정된 추천 없음 · 후보 ${cand.name} ${(cand.hitRate * 100).toInt()}% (${cand.samples}회, 무작위 ${(cand.baselineRate * 100).toInt()}%) — 우연일 수 있어요"
+        r.best != null -> "믿을 만한 지표 없음 · 8개 모두 무작위로 들어간 것과 구분되지 않아요"
         else -> "신호가 20회 넘게 나온 지표가 아직 없어요"
     })
 }

@@ -18,7 +18,9 @@ cpu_ticks() { # 프로세스가 쓴 CPU 시간(틱)
 }
 
 run_variant() {
-  local v=$1 round=$2 f="$OUT/metrics_${v}_${round}.txt"
+  local v=$1
+  local round=$2
+  local f="$OUT/metrics_${v}_${round}.txt"
   adb uninstall $PKG >/dev/null 2>&1
   adb install -r "apk/$v.apk" >/dev/null || { echo "install failed $v" | tee "$f"; return; }
   : > "$f"

@@ -602,7 +602,9 @@ private fun BacktestRecommendationCard(
                 text = when {
                     rec != null -> "추천: ${rec.name} — 네 가지 기준을 모두 넘었습니다."
                     best == null -> "신호가 20회 넘게 나온 지표가 없습니다. 과거 데이터를 더 불러오세요."
-                    else -> "추천할 만큼 믿을 만한 지표가 없습니다. 가장 나은 ${best.name}도 우연과 구분되지 않습니다."
+                    report!!.candidate != null -> "확정된 추천은 없습니다. 후보는 ${report!!.candidate!!.name}이지만 " +
+                        "지표 8개를 함께 비교한 기준으로는 아직 우연과 구분되지 않습니다."
+                    else -> "추천할 만큼 믿을 만한 지표가 없습니다. 8개 모두 무작위로 들어간 것과 구분되지 않습니다."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
