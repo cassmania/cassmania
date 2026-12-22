@@ -250,7 +250,8 @@ fun CoinChartDashboardScreen(
                                 onOpenBriefingRoom = { showBriefingRoom = true },
                                 isLoadingOlder = state.isLoadingOlder,
                                 onLoadOlder = viewModel::loadOlderCandles,
-                                onOpenFullscreen = { showFullscreenChart = true }
+                                onOpenFullscreen = { showFullscreenChart = true },
+                                backtest = state.backtest
                             )
 
                             if (isWide) {
@@ -341,7 +342,8 @@ fun CoinChartDashboardScreen(
                             onOpenBriefingRoom = { showBriefingRoom = true },
                             isLoadingOlder = state.isLoadingOlder,
                             onLoadOlder = viewModel::loadOlderCandles,
-                            onOpenFullscreen = { showFullscreenChart = true }
+                            onOpenFullscreen = { showFullscreenChart = true },
+                            backtest = state.backtest
                         )
 
                         InspectorSection(
@@ -694,47 +696,39 @@ private fun HeroCoinHeaderCard(
             }
         }
 
-        // Key 24h Market Metric Tiles
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            MetricTile(
-                label = stringResource(R.string.stat_high_24h),
-                value = if ((ticker?.high24h ?: 0.0) > 0.0) FormatUtils.formatPrice(ticker!!.high24h, exchange) else "—",
-                valueColor = palette.bullColor
-            )
-            MetricTile(
-                label = stringResource(R.string.stat_low_24h),
-                value = if ((ticker?.low24h ?: 0.0) > 0.0) FormatUtils.formatPrice(ticker!!.low24h, exchange) else "—",
-                valueColor = palette.bearColor
-            )
-            MetricTile(
-                label = stringResource(R.string.stat_volume_24h),
-                value = FormatUtils.formatQuoteVolume(ticker?.quoteVolume24h ?: 0.0, exchange),
-                valueColor = palette.textPrimary
-            )
+        // 24시간 핵심 수치: 폰 폭에서 잘리지 않게 두 칸씩 줄을 나눠 모두 보여 준다(예전엔 옆으로 밀어야 김치 프리미엄이 보였다)
+        val tiles = buildList {
+            add(Triple(stringResource(R.string.stat_high_24h),
+                if ((ticker?.high24h ?: 0.0) > 0.0) FormatUtils.formatPrice(ticker!!.high24h, exchange) else "—",
+                palette.bullColor))
+            add(Triple(stringResource(R.string.stat_low_24h),
+                if ((ticker?.low24h ?: 0.0) > 0.0) FormatUtils.formatPrice(ticker!!.low24h, exchange) else "—",
+                palette.bearColor))
+            add(Triple(stringResource(R.string.stat_volume_24h),
+                FormatUtils.formatQuoteVolume(ticker?.quoteVolume24h ?: 0.0, exchange),
+                palette.textPrimary))
             if (kimchiPremiumPercent != null) {
-                MetricTile(
-                    label = stringResource(R.string.stat_kimchi_premium),
-                    value = FormatUtils.formatSignedPercentValue(kimchiPremiumPercent),
-                    valueColor = if (kimchiPremiumPercent >= 0) palette.amber else palette.accent
-                )
+                add(Triple(stringResource(R.string.stat_kimchi_premium),
+                    FormatUtils.formatSignedPercentValue(kimchiPremiumPercent),
+                    if (kimchiPremiumPercent >= 0) palette.amber else palette.accent))
             } else if (spreadPercent > 0.0) {
-                MetricTile(
-                    label = stringResource(R.string.stat_spread),
-                    value = String.format("%.3f%%", spreadPercent),
-                    valueColor = palette.textPrimary
-                )
+                add(Triple(stringResource(R.string.stat_spread), String.format("%.3f%%", spreadPercent), palette.textPrimary))
             }
             if (usdKrwRate > 0.0) {
-                MetricTile(
-                    label = stringResource(R.string.stat_usd_krw),
-                    value = "₩${String.format("%,.0f", usdKrwRate)}",
-                    valueColor = palette.textSecondary
-                )
+                add(Triple(stringResource(R.string.stat_usd_krw), "₩${String.format("%,.0f", usdKrwRate)}", palette.textSecondary))
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            tiles.chunked(2).forEach { pair ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    pair.forEach { (label, value, color) ->
+                        MetricTile(label = label, value = value, valueColor = color, modifier = Modifier.weight(1f))
+                    }
+                    if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                }
             }
         }
     }
@@ -744,11 +738,12 @@ private fun HeroCoinHeaderCard(
 private fun MetricTile(
     label: String,
     value: String,
-    valueColor: Color
+    valueColor: Color,
+    modifier: Modifier = Modifier
 ) {
     val palette = LocalMacPalette.current
     Column(
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(10.dp))
             .background(palette.elevatedSurface)
             .border(1.dp, palette.border, RoundedCornerShape(10.dp))
@@ -808,7 +803,8 @@ private fun InspectorSection(
             onItemSelected = onSelectTab,
             tagPrefix = "inspector_tab",
             modifier = Modifier.fillMaxWidth(),
-            itemPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+            itemPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            equalWidth = true
         )
 
         when (activeTab) {

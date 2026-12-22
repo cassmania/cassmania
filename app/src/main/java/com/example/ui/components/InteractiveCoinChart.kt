@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalLayoutApi::class)
+
 package com.example.ui.components
 
 import androidx.compose.foundation.Canvas
@@ -15,6 +17,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -73,8 +77,10 @@ import com.example.data.model.Timeframe
 import com.example.ui.theme.LocalMacPalette
 import com.example.ui.theme.NumericPriceStyle
 import com.example.util.BollingerPoint
+import com.example.util.MacdPoint
+import com.example.util.StochasticPoint
 import com.example.util.FormatUtils
-import com.example.util.IndicatorBacktest
+import com.example.util.BacktestReport
 import com.example.util.TechnicalIndicators
 import com.example.util.IndicatorSignal
 import com.example.util.PriceStructureData
@@ -113,7 +119,8 @@ fun InteractiveCoinChartCard(
     onOpenFullscreen: () -> Unit,
     modifier: Modifier = Modifier,
     isLoadingOlder: Boolean = false,
-    onLoadOlder: () -> Unit = {}
+    onLoadOlder: () -> Unit = {},
+    backtest: BacktestReport? = null
 ) {
     val palette = LocalMacPalette.current
     var selectedCandleIndex by remember(candles.size, timeframe, exchange) { mutableStateOf<Int?>(null) }
@@ -126,9 +133,8 @@ fun InteractiveCoinChartCard(
     val offsetFromFull = win.first
     LaunchedEffect(win.first < 10, candles.size) { if (win.first < 10 && candles.isNotEmpty()) onLoadOlder() }
     val visibleStructure = remember(visibleCandles) { TechnicalIndicators.analyzePriceStructure(visibleCandles) }
-    val backtest = remember(candles.size, candles.firstOrNull()?.timestampMs, timeframe) {
-        if (candles.size >= 60) IndicatorBacktest.run(candles, indicators, horizon = 10) else null
-    }
+    // 보이는 구간의 지표값: 목록을 복사하지 않고 같은 메모리를 가리키는 '창'만 만든다(예전엔 다시 그릴 때마다 5천 칸씩 복사)
+    val vis = rememberVisibleIndicators(indicators, offsetFromFull, visibleCandles.size)
     val inspectedIndex = selectedCandleIndex?.coerceIn(0, (candles.size - 1).coerceAtLeast(0))
     val selectedVisibleIdx = if (inspectedIndex != null && inspectedIndex >= offsetFromFull) {
         inspectedIndex - offsetFromFull
@@ -296,7 +302,9 @@ fun InteractiveCoinChartCard(
             Spacer(modifier = Modifier.height(8.dp))
             PriceStructureSummaryStrip(
                 timeframe = timeframe,
-                structure = indicators.priceStructure,
+                // 차트에 그려진 선과 같은 값(보이는 구간 기준)을 보여 준다
+                structure = visibleStructure,
+                candleCount = visibleCandles.size,
                 exchange = exchange,
                 showSupportResistance = showSupportResistance,
                 showTrendlines = showTrendlines
@@ -328,12 +336,20 @@ fun InteractiveCoinChartCard(
         Spacer(modifier = Modifier.height(6.dp))
 
         // 추천 지표(불러온 전체 기간에 대입해 채점) — 누르면 브리핑 룸에서 전체 순위
-        backtest?.best?.let { best ->
+        backtest?.let { report ->
+            val rec = report.recommended
+            val best = report.best
+            val text = when {
+                rec != null -> "추천 지표 ${rec.name} · 적중 ${(rec.hitRate * 100).roundToInt()}% " +
+                    "(${rec.samples}회, 무작위 ${(rec.baselineRate * 100).roundToInt()}%) ›"
+                best != null -> "믿을 만한 지표 없음 · 가장 나은 ${best.name} ${(best.hitRate * 100).roundToInt()}% " +
+                    "(${best.samples}회) vs 무작위 ${(best.baselineRate * 100).roundToInt()}% ›"
+                else -> "신호가 20회 넘게 나온 지표가 아직 없어요 · 과거 봉을 더 불러오면 채점돼요 ›"
+            }
             Text(
-                text = (if (best.reliable) "추천 지표 " else "우위 약함 · 최선 ") +
-                    "${best.name} · 적중 ${(best.hitRate * 100).roundToInt()}% (${best.samples}회, 기준 ${(best.baselineRate * 100).roundToInt()}%) ›",
+                text = text,
                 style = MaterialTheme.typography.labelMedium,
-                color = if (best.reliable) palette.accent else palette.textSecondary,
+                color = if (rec != null) palette.accent else palette.textSecondary,
                 maxLines = 2,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -380,10 +396,10 @@ fun InteractiveCoinChartCard(
                 else -> {
                     CandleAndLineCanvas(
                         visibleCandles = visibleCandles,
-                        visibleMa7 = indicators.ma7.drop(offsetFromFull).take(visibleCandles.size),
-                        visibleMa25 = indicators.ma25.drop(offsetFromFull).take(visibleCandles.size),
-                        visibleMa99 = indicators.ma99.drop(offsetFromFull).take(visibleCandles.size),
-                        visibleBb = indicators.bollinger.drop(offsetFromFull).take(visibleCandles.size),
+                        visibleMa7 = vis.ma7,
+                        visibleMa25 = vis.ma25,
+                        visibleMa99 = vis.ma99,
+                        visibleBb = vis.bb,
                         priceStructure = visibleStructure,
                         exchange = exchange,
                         timeframe = timeframe,
@@ -409,19 +425,19 @@ fun InteractiveCoinChartCard(
         if (candles.isNotEmpty()) {
             if (showRsi) {
                 RsiSubChart(
-                    visibleRsi = indicators.rsi14.drop(offsetFromFull).take(visibleCandles.size),
+                    visibleRsi = vis.rsi,
                     selectedVisibleIndex = selectedVisibleIdx
                 )
             }
             if (showMacd) {
                 MacdSubChart(
-                    visibleMacd = indicators.macd.drop(offsetFromFull).take(visibleCandles.size),
+                    visibleMacd = vis.macd,
                     selectedVisibleIndex = selectedVisibleIdx
                 )
             }
             if (showStochastic) {
                 StochasticSubChart(
-                    visibleStoch = indicators.stochastic.drop(offsetFromFull).take(visibleCandles.size),
+                    visibleStoch = vis.stoch,
                     selectedVisibleIndex = selectedVisibleIdx
                 )
             }
@@ -435,15 +451,15 @@ internal fun PriceStructureSummaryStrip(
     structure: PriceStructureData,
     exchange: ExchangeSource,
     showSupportResistance: Boolean,
-    showTrendlines: Boolean
+    showTrendlines: Boolean,
+    candleCount: Int? = null
 ) {
     val palette = LocalMacPalette.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
+    // 폰 폭에서 잘리지 않게 줄을 바꿔 모두 보여 준다(예전엔 옆으로 밀어야 S1 이 보였다)
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Box(
             modifier = Modifier
@@ -452,7 +468,7 @@ internal fun PriceStructureSummaryStrip(
                 .padding(horizontal = 7.dp, vertical = 4.dp)
         ) {
             Text(
-                text = "${timeframe.shortLabel} 기준",
+                text = if (candleCount != null) "${timeframe.shortLabel} ${candleCount}봉 기준" else "${timeframe.shortLabel} 기준",
                 style = MaterialTheme.typography.bodySmall,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -565,13 +581,12 @@ internal fun OverlayLegendRow(
     showBollinger: Boolean
 ) {
     val palette = LocalMacPalette.current
-    Row(
+    FlowRow(
         modifier = Modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
             .padding(horizontal = 2.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         if (showMa) {
             indicators.ma7.lastOrNull()?.let {
@@ -780,6 +795,9 @@ internal fun CandleAndLineCanvas(
     onPan: ((Float) -> Unit)? = null
 ) {
     val panCb by rememberUpdatedState(onPan)
+    val selectCb by rememberUpdatedState(onSelectVisibleIndex)
+    val visibleCountState by rememberUpdatedState(visibleCandles.size)
+    val selectedIdxState by rememberUpdatedState(selectedVisibleIndex)
     val palette = LocalMacPalette.current
     val textMeasurer = rememberTextMeasurer()
     val zoomCb by rememberUpdatedState(onZoom)
@@ -863,39 +881,44 @@ internal fun CandleAndLineCanvas(
                             } while (event.changes.any { it.pressed })
                         }
                     }
-                    .pointerInput(visibleCandles) {
+                    // 제스처 감지기는 한 번만 만든다. 예전엔 체결이 들어와 봉이 바뀔 때마다(초당 수십 번)
+                    // 감지기가 새로 시작돼 길게 눌러 보던 십자선·밀기가 중간에 끊겼다.
+                    .pointerInput(Unit) {
                         detectTapGestures(
                             onTap = { tap ->
-                                val idx = ((tap.x / size.width.toFloat()) * visibleCandles.size)
+                                val count = visibleCountState
+                                val idx = ((tap.x / size.width.toFloat()) * count)
                                     .toInt()
-                                    .coerceIn(0, (visibleCandles.size - 1).coerceAtLeast(0))
-                                onSelectVisibleIndex(if (selectedVisibleIndex == idx) null else idx)
+                                    .coerceIn(0, (count - 1).coerceAtLeast(0))
+                                selectCb(if (selectedIdxState == idx) null else idx)
                             }
                         )
                     }
                     // 한 손가락 옆으로 밀기 = 과거/최신으로 이동 (오른쪽으로 밀면 과거)
-                    .pointerInput(visibleCandles.size) {
+                    .pointerInput(Unit) {
                         detectHorizontalDragGestures { change, dx ->
                             val cb = panCb ?: return@detectHorizontalDragGestures
                             change.consume()
-                            cb(dx * visibleCandles.size / size.width.toFloat())
+                            cb(dx * visibleCountState / size.width.toFloat())
                         }
                     }
                     // 길게 누른 채 움직이기 = 십자선으로 봉 값 보기
-                    .pointerInput(visibleCandles) {
+                    .pointerInput(Unit) {
                         detectDragGesturesAfterLongPress(
                             onDragStart = { start ->
-                                val idx = ((start.x / size.width.toFloat()) * visibleCandles.size)
+                                val count = visibleCountState
+                                val idx = ((start.x / size.width.toFloat()) * count)
                                     .toInt()
-                                    .coerceIn(0, (visibleCandles.size - 1).coerceAtLeast(0))
-                                onSelectVisibleIndex(idx)
+                                    .coerceIn(0, (count - 1).coerceAtLeast(0))
+                                selectCb(idx)
                             },
                             onDrag = { change, _ ->
                                 change.consume()
-                                val idx = ((change.position.x / size.width.toFloat()) * visibleCandles.size)
+                                val count = visibleCountState
+                                val idx = ((change.position.x / size.width.toFloat()) * count)
                                     .toInt()
-                                    .coerceIn(0, (visibleCandles.size - 1).coerceAtLeast(0))
-                                onSelectVisibleIndex(idx)
+                                    .coerceIn(0, (count - 1).coerceAtLeast(0))
+                                selectCb(idx)
                             }
                         )
                     }
@@ -1322,4 +1345,39 @@ internal fun chartWindow(total: Int, span: Float, endOffset: Float): IntRange {
     val off = endOffset.roundToInt().coerceIn(0, total - s)
     val start = total - s - off
     return start until start + s
+}
+
+/** 화면에 보이는 구간의 지표값(복사 없이 원본 목록의 일부를 가리킨다). */
+internal class VisibleIndicators(
+    val ma7: List<Double?>,
+    val ma25: List<Double?>,
+    val ma99: List<Double?>,
+    val bb: List<BollingerPoint?>,
+    val rsi: List<Double?>,
+    val macd: List<MacdPoint?>,
+    val stoch: List<StochasticPoint?>
+)
+
+private fun <T> List<T>.window(from: Int, count: Int): List<T> {
+    if (isEmpty() || count <= 0) return emptyList()
+    val start = from.coerceIn(0, size)
+    val end = (start + count).coerceAtMost(size)
+    return subList(start, end)
+}
+
+@Composable
+internal fun rememberVisibleIndicators(
+    indicators: TechnicalIndicatorData,
+    from: Int,
+    count: Int
+): VisibleIndicators = remember(indicators, from, count) {
+    VisibleIndicators(
+        ma7 = indicators.ma7.window(from, count),
+        ma25 = indicators.ma25.window(from, count),
+        ma99 = indicators.ma99.window(from, count),
+        bb = indicators.bollinger.window(from, count),
+        rsi = indicators.rsi14.window(from, count),
+        macd = indicators.macd.window(from, count),
+        stoch = indicators.stochastic.window(from, count)
+    )
 }

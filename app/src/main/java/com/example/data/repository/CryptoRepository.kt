@@ -41,6 +41,9 @@ sealed class StreamEvent {
     data class OrderBookUpdate(val symbol: String, val orderBook: OrderBookState) : StreamEvent()
 }
 
+private const val BINANCE_DEFAULT_CANDLES = 1000
+private const val UPBIT_PAGE = 200
+
 class CryptoRepository {
 
     private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
@@ -226,17 +229,24 @@ class CryptoRepository {
             }
         }
 
+    /**
+     * 봉 데이터. count 를 비우면 지표가 충분히 안정되는 개수를 받는다.
+     * - 바이낸스: 한 번에 1000봉(요청 1회). MA99·RSI·MACD 가 처음부터 안정된 값으로 그려진다.
+     * - 업비트: 한 번에 200봉까지라 2~4번 나눠 받는다(8·12시간봉은 4시간봉을 묶어 만든다).
+     */
     suspend fun fetchCandles(
         exchange: ExchangeSource,
         symbol: String,
         timeframe: Timeframe,
-        count: Int = 200,
+        count: Int? = null,
         before: Long? = null
     ): List<Candle> = withContext(Dispatchers.IO) {
         val coin = SupportedCoins.bySymbol(symbol)
         when (exchange) {
-            ExchangeSource.BINANCE -> fetchBinanceCandles(coin.binanceSymbol, timeframe, count, before)
-            ExchangeSource.UPBIT -> fetchUpbitCandles(coin.upbitMarket, timeframe, count, before)
+            ExchangeSource.BINANCE ->
+                fetchBinanceCandles(coin.binanceSymbol, timeframe, count ?: BINANCE_DEFAULT_CANDLES, before)
+            ExchangeSource.UPBIT ->
+                fetchUpbitCandles(coin.upbitMarket, timeframe, count ?: upbitDefaultCount(timeframe), before)
         }
     }
 
@@ -248,7 +258,7 @@ class CryptoRepository {
     ): List<Candle> {
         val end = if (before != null) "&endTime=${before - 1}" else ""
         val json = executeBinanceGet(
-            "/api/v3/klines?symbol=$binanceSymbol&interval=${timeframe.binanceInterval}&limit=${count.coerceAtMost(1000)}$end"
+            "/api/v3/klines?symbol=$binanceSymbol&interval=${timeframe.binanceInterval}&limit=${count.coerceIn(1, 1000)}$end"
         )
         val array = JSONArray(json)
         val list = ArrayList<Candle>(array.length())
@@ -267,6 +277,12 @@ class CryptoRepository {
         return list.sortedBy { it.timestampMs }
     }
 
+    private fun upbitDefaultCount(timeframe: Timeframe): Int {
+        val f = timeframe.upbitAggregationFactor
+        val pages = when (f) { 1 -> 2; 2 -> 3; else -> 4 }
+        return (pages * UPBIT_PAGE - f) / f
+    }
+
     private suspend fun fetchUpbitCandles(
         market: String,
         timeframe: Timeframe,
@@ -274,38 +290,51 @@ class CryptoRepository {
         before: Long? = null
     ): List<Candle> {
         val factor = timeframe.upbitAggregationFactor
-        val fetchCount = if (factor > 1) 200 else count.coerceAtMost(200)
-        // 업비트 to = 이 시각 이전 캔들(UTC, 미포함)
-        val to = if (before != null) {
-            val fmt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
-            fmt.timeZone = java.util.TimeZone.getTimeZone("UTC")
-            "&to=" + java.net.URLEncoder.encode(fmt.format(java.util.Date(before)), "UTF-8")
-        } else ""
-        val json = executeGet(
-            "https://api.upbit.com/${timeframe.upbitEndpoint}?market=$market&count=$fetchCount$to"
-        )
-        val array = JSONArray(json)
-        val list = ArrayList<Candle>(array.length())
-        for (i in 0 until array.length()) {
-            val obj = array.getJSONObject(i)
-            val ts = obj.optLong("timestamp", 0L)
-            list += Candle(
-                timestampMs = ts,
-                open = obj.optDouble("opening_price", 0.0),
-                high = obj.optDouble("high_price", 0.0),
-                low = obj.optDouble("low_price", 0.0),
-                close = obj.optDouble("trade_price", 0.0),
-                volume = obj.optDouble("candle_acc_trade_volume", 0.0)
-            )
+        // 묶음 하나가 덜 찬 채로 시작할 수 있어 factor 만큼 더 받는다
+        val needBase = (count * factor + factor).coerceAtMost(UPBIT_PAGE * 5)
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
         }
-        val sorted = list.sortedBy { it.timestampMs }
-        if (factor <= 1) return sorted
+        val raw = ArrayList<Candle>(needBase)
+        var cursor = before
+        while (raw.size < needBase) {
+            val pageSize = (needBase - raw.size).coerceAtMost(UPBIT_PAGE)
+            // 업비트 to = 이 시각 이전 캔들(UTC, 미포함)
+            val to = if (cursor != null) {
+                "&to=" + java.net.URLEncoder.encode(fmt.format(java.util.Date(cursor)) + "Z", "UTF-8")
+            } else ""
+            val array = JSONArray(
+                executeGet("https://api.upbit.com/${timeframe.upbitEndpoint}?market=$market&count=$pageSize$to")
+            )
+            if (array.length() == 0) break
+            var oldest = Long.MAX_VALUE
+            for (i in 0 until array.length()) {
+                val obj = array.getJSONObject(i)
+                // 'timestamp' 는 봉 안 마지막 체결 시각이라 봉 시작 시각이 아니다 → candle_date_time_utc 를 쓴다
+                val start = runCatching { fmt.parse(obj.optString("candle_date_time_utc"))!!.time }
+                    .getOrElse { obj.optLong("timestamp", 0L) }
+                oldest = minOf(oldest, start)
+                raw += Candle(
+                    timestampMs = start,
+                    open = obj.optDouble("opening_price", 0.0),
+                    high = obj.optDouble("high_price", 0.0),
+                    low = obj.optDouble("low_price", 0.0),
+                    close = obj.optDouble("trade_price", 0.0),
+                    volume = obj.optDouble("candle_acc_trade_volume", 0.0)
+                )
+            }
+            if (array.length() < pageSize) break
+            cursor = oldest
+        }
+        val sorted = raw.distinctBy { it.timestampMs }.sortedBy { it.timestampMs }
+        if (factor <= 1) return sorted.takeLast(count)
 
-        val bucketMs = timeframe.candleMillis
-        return sorted
-            .groupBy { (it.timestampMs / bucketMs) * bucketMs }
-            .entries
-            .sortedBy { it.key }
+        val groups = sorted.groupBy { timeframe.bucketStart(it.timestampMs) }.entries.sortedBy { it.key }
+        return groups
+            .filterIndexed { i, g ->
+                // 맨 앞 묶음이 덜 찼으면(4시간봉 일부만) 고가·저가가 틀리므로 버린다. 맨 뒤는 진행 중인 봉이라 둔다.
+                i == groups.lastIndex || g.value.size >= factor
+            }
             .map { (bucketTs, group) ->
                 Candle(
                     timestampMs = bucketTs,
@@ -316,7 +345,6 @@ class CryptoRepository {
                     volume = group.sumOf { it.volume }
                 )
             }
-            .let { if (before != null) it.drop(1) else it } // 과거 쪽 첫 묶음은 일부만 찼을 수 있다
             .takeLast(count)
     }
 

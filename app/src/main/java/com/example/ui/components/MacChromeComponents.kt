@@ -39,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -189,7 +190,8 @@ fun MacWindowToolbar(
                     labelProvider = { "${it.displayName} (${it.quoteCurrency})" },
                     onItemSelected = onSelectExchange,
                     tagPrefix = "exchange",
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    equalWidth = true
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -340,11 +342,14 @@ fun ConnectionStatusPill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
+        // 깜빡임은 그리기 단계에서만 바꾼다(예전엔 매 프레임 이 부분을 다시 구성해 앱이 쉬지 못했다)
+        val pulsing = status == ConnectionStatus.CONNECTED
         Box(
             modifier = Modifier
                 .size(7.dp)
+                .graphicsLayer { alpha = if (pulsing) pulseAlpha else 1f }
                 .clip(CircleShape)
-                .background(dotColor.copy(alpha = if (status == ConnectionStatus.CONNECTED) pulseAlpha else 1f))
+                .background(dotColor)
         )
         Text(
             text = stringResource(labelRes),
@@ -366,14 +371,17 @@ fun <T> MacSegmentedControl(
     modifier: Modifier = Modifier,
     tagPrefix: String = "segment",
     itemPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
-    neon: Boolean = false
+    /** 강조형(시간봉 고르기). 고른 칸을 앱 강조색으로 채운다. */
+    neon: Boolean = false,
+    /** 가로를 꽉 채워 칸을 똑같이 나눌 때만 true. 옆으로 밀리는 줄 안에서 true 면 칸이 0 폭이 돼 글자가 사라진다. */
+    equalWidth: Boolean = false
 ) {
     val palette = LocalMacPalette.current
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(if (neon) Color(0xFF0B0B14) else palette.elevatedSurface)
-            .border(1.dp, if (neon) Color(0xFF00E5FF).copy(alpha = 0.5f) else palette.border, RoundedCornerShape(10.dp))
+            .background(palette.elevatedSurface)
+            .border(1.dp, if (neon) palette.accent.copy(alpha = 0.35f) else palette.border, RoundedCornerShape(10.dp))
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -381,22 +389,30 @@ fun <T> MacSegmentedControl(
         items.forEachIndexed { index, item ->
             val isSelected = item == selectedItem
             val bgColor by animateColorAsState(
-                targetValue = if (neon) (if (isSelected) Color(0xFF00E5FF) else Color.Transparent) else if (isSelected) palette.windowSurface else Color.Transparent,
+                targetValue = when {
+                    !isSelected -> Color.Transparent
+                    neon -> palette.accent
+                    else -> palette.windowSurface
+                },
                 animationSpec = tween(180),
                 label = "segBg"
             )
             val textColor by animateColorAsState(
-                targetValue = if (neon) (if (isSelected) Color.Black else Color(0xFF39FF14)) else if (isSelected) palette.textPrimary else palette.textSecondary,
+                targetValue = when {
+                    isSelected && neon -> Color.White
+                    isSelected -> palette.textPrimary
+                    else -> palette.textSecondary
+                },
                 animationSpec = tween(180),
                 label = "segText"
             )
             Box(
                 modifier = Modifier
-                    .weight(1f, fill = false)
+                    .then(if (equalWidth) Modifier.weight(1f) else Modifier)
                     .clip(RoundedCornerShape(7.dp))
                     .background(bgColor)
                     .then(
-                        if (isSelected) Modifier.border(
+                        if (isSelected && !neon) Modifier.border(
                             0.5.dp,
                             palette.border,
                             RoundedCornerShape(7.dp)

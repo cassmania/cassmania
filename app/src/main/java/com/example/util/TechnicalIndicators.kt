@@ -2,7 +2,6 @@ package com.example.util
 
 import com.example.data.model.Candle
 import kotlin.math.abs
-import kotlin.math.pow
 import kotlin.math.sqrt
 
 data class BollingerPoint(
@@ -349,10 +348,17 @@ object TechnicalIndicators {
             if (i < period - 1) {
                 result.add(null)
             } else {
-                val window = values.subList(i - period + 1, i + 1)
-                val mean = window.average()
-                val variance = window.sumOf { (it - mean).pow(2) } / period
-                val stdDev = sqrt(variance)
+                // 창마다 평균을 먼저 구하고 편차를 더하는 2단계 계산(큰 가격에서도 오차가 생기지 않음). 목록 복사 없이 계산.
+                var sum = 0.0
+                for (j in (i - period + 1)..i) sum += values[j]
+                val mean = sum / period
+                var sq = 0.0
+                for (j in (i - period + 1)..i) {
+                    val d = values[j] - mean
+                    sq += d * d
+                }
+                // 트레이딩뷰·TA-Lib 과 같은 모집단 표준편차(나누기 N)
+                val stdDev = sqrt(sq / period)
                 result.add(
                     BollingerPoint(
                         upper = mean + multiplier * stdDev,
@@ -437,36 +443,33 @@ object TechnicalIndicators {
         smoothK: Int = 3,
         dPeriod: Int = 3
     ): List<StochasticPoint?> {
-        if (candles.size < kPeriod + smoothK + dPeriod) return List(candles.size) { null }
-        val rawK = MutableList<Double?>(candles.size) { null }
-        for (i in (kPeriod - 1) until candles.size) {
-            var highest = Double.MIN_VALUE
-            var lowest = Double.MAX_VALUE
+        val n = candles.size
+        if (n < kPeriod + smoothK + dPeriod) return List(n) { null }
+        val rawK = DoubleArray(n) { Double.NaN }
+        for (i in (kPeriod - 1) until n) {
+            var highest = Double.NEGATIVE_INFINITY
+            var lowest = Double.POSITIVE_INFINITY
             for (j in (i - kPeriod + 1)..i) {
                 if (candles[j].high > highest) highest = candles[j].high
                 if (candles[j].low < lowest) lowest = candles[j].low
             }
-            val span = (highest - lowest).takeIf { it > 0.0 } ?: 1e-9
-            rawK[i] = (((candles[i].close - lowest) / span) * 100.0).coerceIn(0.0, 100.0)
+            val span = highest - lowest
+            // 14봉 동안 가격이 전혀 안 움직이면 TA-Lib 과 같이 0 으로 둔다
+            rawK[i] = if (span > 0.0) (((candles[i].close - lowest) / span) * 100.0).coerceIn(0.0, 100.0) else 0.0
         }
 
-        val smoothedK = MutableList<Double?>(candles.size) { null }
-        for (i in candles.indices) {
-            if (i >= kPeriod - 1 + smoothK - 1) {
-                val slice = (i - smoothK + 1..i).mapNotNull { rawK[it] }
-                if (slice.size == smoothK) {
-                    smoothedK[i] = slice.average()
-                }
-            }
+        val smoothedK = DoubleArray(n) { Double.NaN }
+        for (i in (kPeriod - 1 + smoothK - 1) until n) {
+            var sum = 0.0
+            for (j in (i - smoothK + 1)..i) sum += rawK[j]
+            smoothedK[i] = sum / smoothK
         }
 
-        val result = MutableList<StochasticPoint?>(candles.size) { null }
-        for (i in candles.indices) {
-            val kVal = smoothedK[i] ?: continue
-            val dSlice = ((i - dPeriod + 1).coerceAtLeast(0)..i).mapNotNull { smoothedK[it] }
-            if (dSlice.size == dPeriod) {
-                result[i] = StochasticPoint(k = kVal, d = dSlice.average())
-            }
+        val result = MutableList<StochasticPoint?>(n) { null }
+        for (i in (kPeriod - 1 + smoothK - 1 + dPeriod - 1) until n) {
+            var sum = 0.0
+            for (j in (i - dPeriod + 1)..i) sum += smoothedK[j]
+            result[i] = StochasticPoint(k = smoothedK[i], d = sum / dPeriod)
         }
         return result
     }

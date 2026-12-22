@@ -1,0 +1,133 @@
+# 이 브랜치의 앱을 빌드하고, 고치기 전 판과 같은 조건으로 속도·지표 정확도를 재서
+# 결과를 claude/ci-results 브랜치에 올린다. (main 에는 아무 영향 없음)
+name: perf-and-accuracy-check
+on:
+  push:
+    branches: [ "claude/project-thread-goqrpi" ]
+    paths-ignore: [ "ci-results/**" ]
+  workflow_dispatch: {}
+permissions:
+  contents: write
+concurrency:
+  group: perf-check
+  cancel-in-progress: true
+env:
+  BASE_COMMIT: 36a0535
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: android-actions/setup-android@v3
+      - name: CI 전용 임시 서명 키(시험용. 실제 배포 키 아님)
+        run: |
+          keytool -genkeypair -keystore $RUNNER_TEMP/ci.jks -alias upload -keyalg RSA -keysize 2048 -validity 3650 \
+            -storepass cipass -keypass cipass -dname "CN=ci" >/dev/null
+          keytool -genkeypair -keystore debug.keystore -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 3650 \
+            -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US" >/dev/null
+      - name: 새 판 빌드 + 단위 시험
+        env: { KEYSTORE_PATH: "${{ runner.temp }}/ci.jks", STORE_PASSWORD: cipass, KEY_PASSWORD: cipass }
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-configuration-cache :app:testDebugUnitTest :app:assembleRelease 2>&1 | tee build-new.log
+          mkdir -p ci-out/apk && cp app/build/outputs/apk/release/app-release.apk ci-out/apk/new.apk
+      - name: 고치기 전 판 빌드
+        env: { KEYSTORE_PATH: "${{ runner.temp }}/ci.jks", STORE_PASSWORD: cipass, KEY_PASSWORD: cipass }
+        run: |
+          git worktree add ../base $BASE_COMMIT
+          cp debug.keystore ../base/
+          cd ../base && chmod +x gradlew && ./gradlew --no-configuration-cache :app:assembleRelease 2>&1 | tail -5
+          cp app/build/outputs/apk/release/app-release.apk $GITHUB_WORKSPACE/ci-out/apk/base.apk
+      - name: 실제 시세로 지표 정확도·적중률 검사
+        run: |
+          pip install -q TA-Lib numpy pandas
+          mkdir -p ci-out/real && python3 ci/fetch_real_candles.py ci-out/real | tee ci-out/fetch.log
+          G="./gradlew -p ci/indicator-check --no-configuration-cache -q"
+          $G installDist && cp -r ci/indicator-check/build/install/indicator-check $RUNNER_TEMP/chk-new
+          $G clean installDist -PappSrc=$(cd ../base && pwd)/app/src/main/java -Pflavor=old && cp -r ci/indicator-check/build/install/indicator-check $RUNNER_TEMP/chk-old
+          R=ci-out/accuracy.md
+          echo "# 실제 시세로 잰 지표 정확도 (TA-Lib = 트레이딩뷰와 같은 정의)" > $R
+          for f in ci-out/real/*.csv; do
+            n=$(basename $f .csv)
+            $RUNNER_TEMP/chk-new/bin/indicator-check dump $f ci-out/real/$n.app.csv
+            python3 ci/indicator-check/compare_talib.py $f ci-out/real/$n.app.csv "$n" >> $R || echo "**$n: 오차 기준 초과**" >> $R
+          done
+          echo "## 봉 경계(실시간 체결을 넣을 봉) 계산 검사" >> $R
+          for p in "binance_BTCUSDT_1w W1" "binance_BTCUSDT_1M MO1" "binance_BTCUSDT_12h H12" "binance_BTCUSDT_8h H8" "binance_BTCUSDT_1d D1" "upbit_KRW-BTC_1w W1" "upbit_KRW-BTC_1d D1" "upbit_KRW-BTC_4h H4"; do
+            set -- $p; [ -f ci-out/real/$1.csv ] && echo "- $1: $($RUNNER_TEMP/chk-new/bin/indicator-check buckets ci-out/real/$1.csv $2)" >> $R
+          done
+          echo "## 적중률 화면 문구 (고치기 전 → 고친 뒤, 10봉 뒤 채점)" >> $R
+          for f in ci-out/real/binance_*_{1d,4h,1h}.csv ci-out/real/upbit_KRW-BTC_1d.csv; do
+            [ -f $f ] || continue; n=$(basename $f .csv)
+            echo "### $n" >> $R; echo '```' >> $R
+            echo "[고치기 전]" >> $R; $RUNNER_TEMP/chk-old/bin/indicator-check backtest $f 10 >> $R
+            echo "[고친 뒤]" >> $R; $RUNNER_TEMP/chk-new/bin/indicator-check backtest $f 10 >> $R
+            echo '```' >> $R
+          done
+          echo "## 무작위 가격에서 '추천'이 잘못 뜨는 비율" >> $R
+          echo "- 고치기 전: $($RUNNER_TEMP/chk-old/bin/indicator-check fpr 1000)" >> $R
+          echo "- 고친 뒤: $($RUNNER_TEMP/chk-new/bin/indicator-check fpr 1000)" >> $R
+          echo "## 지표 계산 속도(JVM)" >> $R
+          echo '```' >> $R; echo "[고치기 전]" >> $R; $RUNNER_TEMP/chk-old/bin/indicator-check bench >> $R
+          echo "[고친 뒤]" >> $R; $RUNNER_TEMP/chk-new/bin/indicator-check bench >> $R; echo '```' >> $R
+          cat $R
+      - name: 단위 시험 결과 모으기
+        if: always()
+        run: |
+          mkdir -p ci-out/unit && cp -r app/build/test-results/testDebugUnitTest/*.xml ci-out/unit/ 2>/dev/null || true
+          tail -40 build-new.log > ci-out/build-new-tail.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: ci-out-build, path: ci-out }
+
+  emulator:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: ci-out-build, path: ci-out }
+      - name: KVM 켜기
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: 에뮬레이터에서 재기(고치기 전·뒤 번갈아 2번씩)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            cp -r ci-out/apk apk
+            OUT=ci-out bash ci/perf/measure.sh 2>&1 | tee ci-out/measure.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: ci-out-emulator, path: ci-out }
+
+  publish:
+    needs: [build, emulator]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: ci-out-build, path: out }
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { name: ci-out-emulator, path: out }
+      - name: 결과를 claude/ci-results 브랜치에 올리기
+        run: |
+          cd out && rm -f apk/base.apk
+          echo "${{ github.sha }}" > SOURCE_COMMIT
+          git init -q && git checkout -q -b claude/ci-results
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "ci results for ${{ github.sha }}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" claude/ci-results

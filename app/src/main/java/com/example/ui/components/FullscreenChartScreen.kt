@@ -144,6 +144,7 @@ fun FullscreenChartScreen(
     val dynamicStructure = remember(visibleCandles) {
         TechnicalIndicators.analyzePriceStructure(visibleCandles)
     }
+    val vis = rememberVisibleIndicators(indicators, offsetFromFull, visibleCandles.size)
 
     Surface(
         modifier = Modifier
@@ -485,10 +486,10 @@ fun FullscreenChartScreen(
                             else -> {
                                 CandleAndLineCanvas(
                                     visibleCandles = visibleCandles,
-                                    visibleMa7 = indicators.ma7.drop(offsetFromFull).take(visibleCandles.size),
-                                    visibleMa25 = indicators.ma25.drop(offsetFromFull).take(visibleCandles.size),
-                                    visibleMa99 = indicators.ma99.drop(offsetFromFull).take(visibleCandles.size),
-                                    visibleBb = indicators.bollinger.drop(offsetFromFull).take(visibleCandles.size),
+                                    visibleMa7 = vis.ma7,
+                                    visibleMa25 = vis.ma25,
+                                    visibleMa99 = vis.ma99,
+                                    visibleBb = vis.bb,
                                     priceStructure = dynamicStructure,
                                     exchange = exchange,
                                     timeframe = timeframe,
@@ -521,19 +522,19 @@ fun FullscreenChartScreen(
                         ) {
                             if (showRsi) {
                                 RsiSubChart(
-                                    visibleRsi = indicators.rsi14.drop(offsetFromFull).take(visibleCandles.size),
+                                    visibleRsi = vis.rsi,
                                     selectedVisibleIndex = selectedVisibleIdx
                                 )
                             }
                             if (showMacd) {
                                 MacdSubChart(
-                                    visibleMacd = indicators.macd.drop(offsetFromFull).take(visibleCandles.size),
+                                    visibleMacd = vis.macd,
                                     selectedVisibleIndex = selectedVisibleIdx
                                 )
                             }
                             if (showStochastic) {
                                 StochasticSubChart(
-                                    visibleStoch = indicators.stochastic.drop(offsetFromFull).take(visibleCandles.size),
+                                    visibleStoch = vis.stoch,
                                     selectedVisibleIndex = selectedVisibleIdx
                                 )
                             }

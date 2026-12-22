@@ -16,3 +16,6 @@
 local.properties
 .env
 debug.keystore
+ci/indicator-check/build
+ci/indicator-check/.gradle
+ci/indicator-check/.kotlin

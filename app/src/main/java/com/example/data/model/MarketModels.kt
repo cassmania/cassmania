@@ -1,8 +1,9 @@
 package com.example.data.model
 
-enum class ExchangeSource(val displayName: String, val quoteCurrency: String) {
-    BINANCE("Binance", "USDT"),
-    UPBIT("Upbit", "KRW")
+/** roundTripFeePct: 사고팔 때 드는 기본 수수료 합계(%). 바이낸스 현물 0.1%×2, 업비트 원화마켓 0.05%×2 */
+enum class ExchangeSource(val displayName: String, val quoteCurrency: String, val roundTripFeePct: Double) {
+    BINANCE("Binance", "USDT", 0.2),
+    UPBIT("Upbit", "KRW", 0.1)
 }
 
 enum class Timeframe(
@@ -12,7 +13,7 @@ enum class Timeframe(
     val upbitAggregationFactor: Int,
     val candleMillis: Long
 ) {
-    D1("24시간", "1d", "v1/candles/days", 1, 86_400_000L),
+    D1("일봉", "1d", "v1/candles/days", 1, 86_400_000L),
     H12("12시간", "12h", "v1/candles/minutes/240", 3, 43_200_000L),
     H8("8시간", "8h", "v1/candles/minutes/240", 2, 28_800_000L),
     H4("4시간", "4h", "v1/candles/minutes/240", 1, 14_400_000L),
@@ -23,6 +24,34 @@ enum class Timeframe(
     fun labelFor(@Suppress("UNUSED_PARAMETER") exchange: ExchangeSource): String = shortLabel
 
     fun effectiveMillis(@Suppress("UNUSED_PARAMETER") exchange: ExchangeSource): Long = candleMillis
+
+    /**
+     * 이 시각이 속한 봉의 시작 시각(UTC).
+     * 바이낸스·업비트 모두 시간봉·일봉은 UTC 0시 기준, 주봉은 월요일 0시, 월봉은 매달 1일 0시에 시작한다.
+     * (예전에는 주봉·월봉도 고정 길이로 나눠 목요일·30일마다 엉뚱한 새 봉이 생겼다)
+     */
+    fun bucketStart(timestampMs: Long): Long = when (this) {
+        W1 -> {
+            val day = Math.floorDiv(timestampMs, DAY_MS)
+            // 1970-01-01 은 목요일 → (day + 3) mod 7 = 월요일부터 지난 날 수
+            (day - Math.floorMod(day + 3, 7L)) * DAY_MS
+        }
+        MO1 -> {
+            val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))
+            cal.timeInMillis = timestampMs
+            cal.set(java.util.Calendar.DAY_OF_MONTH, 1)
+            cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
+            cal.set(java.util.Calendar.MINUTE, 0)
+            cal.set(java.util.Calendar.SECOND, 0)
+            cal.set(java.util.Calendar.MILLISECOND, 0)
+            cal.timeInMillis
+        }
+        else -> Math.floorDiv(timestampMs, candleMillis) * candleMillis
+    }
+
+    private companion object {
+        const val DAY_MS = 86_400_000L
+    }
 }
 
 enum class ChartMode {
