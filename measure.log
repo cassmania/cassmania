@@ -1,0 +1,64 @@
+Night mode: yes
+not found: 브리핑 룸
+not found: 4시간
+not found: Upbit
+--- base 1
+cold_start_ms_1 3075
+cold_start_ms_2 2875
+cold_start_ms_3 1547
+cold_start_ms_4 1813
+cold_start_ms_5 1971
+idle_cpu_percent 47.8
+frames_total 208
+frames_janky_percent 96.63
+frame_p50_ms 150
+frame_p90_ms 150
+frame_p95_ms 150
+frame_p99_ms 200
+memory_pss_kb 72028
+not found: 브리핑 룸
+not found: 4시간
+not found: Upbit
+--- new 1
+cold_start_ms_1 1844
+cold_start_ms_2 1178
+cold_start_ms_3 1131
+cold_start_ms_4 1500
+cold_start_ms_5 1306
+idle_cpu_percent 48.9
+frames_total 142
+frames_janky_percent 98.59
+frame_p50_ms 81
+frame_p90_ms 133
+frame_p95_ms 150
+frame_p99_ms 150
+memory_pss_kb 62397
+--- base 2
+cold_start_ms_1 1207
+cold_start_ms_2 1308
+cold_start_ms_3 1327
+cold_start_ms_4 1205
+cold_start_ms_5 1180
+idle_cpu_percent 66.6
+frames_total 225
+frames_janky_percent 98.22
+frame_p50_ms 121
+frame_p90_ms 150
+frame_p95_ms 150
+frame_p99_ms 200
+memory_pss_kb 68397
+--- new 2
+cold_start_ms_1 1237
+cold_start_ms_2 1534
+cold_start_ms_3 1147
+cold_start_ms_4 1211
+cold_start_ms_5 1335
+idle_cpu_percent 48.5
+frames_total 173
+frames_janky_percent 95.95
+frame_p50_ms 93
+frame_p90_ms 150
+frame_p95_ms 150
+frame_p99_ms 150
+memory_pss_kb 64416
+Night mode: no

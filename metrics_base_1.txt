@@ -1,0 +1,13 @@
+cold_start_ms_1 3075
+cold_start_ms_2 2875
+cold_start_ms_3 1547
+cold_start_ms_4 1813
+cold_start_ms_5 1971
+idle_cpu_percent 47.8
+frames_total 208
+frames_janky_percent 96.63
+frame_p50_ms 150
+frame_p90_ms 150
+frame_p95_ms 150
+frame_p99_ms 200
+memory_pss_kb 72028
