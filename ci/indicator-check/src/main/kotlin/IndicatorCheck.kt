@@ -42,13 +42,14 @@ fun dump(inp: String, out: String) {
     val c = readCandles(inp)
     val ind = TechnicalIndicators.calculateAll(c)
     fun d(v: Double?) = v?.toString() ?: ""
+    val extra = extraColumns(ind)
     File(out).printWriter().use { w ->
-        w.println("ts,ma7,ma25,ma99,bb_up,bb_mid,bb_low,rsi14,macd,macd_sig,macd_hist,stoch_k,stoch_d")
+        w.println("ts,ma7,ma25,ma99,bb_up,bb_mid,bb_low,rsi14,macd,macd_sig,macd_hist,stoch_k,stoch_d" + extra.joinToString("") { ",${it.first}" })
         for (i in c.indices) {
             val bb = ind.bollinger.getOrNull(i); val m = ind.macd.getOrNull(i); val s = ind.stochastic.getOrNull(i)
             w.println(listOf(c[i].timestampMs.toString(), d(ind.ma7.getOrNull(i)), d(ind.ma25.getOrNull(i)), d(ind.ma99.getOrNull(i)),
                 d(bb?.upper), d(bb?.middle), d(bb?.lower), d(ind.rsi14.getOrNull(i)), d(m?.macd), d(m?.signal), d(m?.histogram),
-                d(s?.k), d(s?.d)).joinToString(","))
+                d(s?.k), d(s?.d)).joinToString(",") + extra.joinToString("") { "," + d(it.second.getOrNull(i)) })
         }
     }
 }

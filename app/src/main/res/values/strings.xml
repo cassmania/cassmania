@@ -30,4 +30,7 @@
     <string name="color_korea">한국식 (빨강↑ / 파랑↓)</string>
     <string name="retry_action">다시 연결</string>
     <string name="empty_watchlist">즐겨찾기한 코인이 없습니다</string>
+    <string name="widget_description">즐겨찾기한 코인의 시세를 보여 줍니다</string>
+    <string name="widget_loading">시세를 불러오는 중…</string>
+    <string name="widget_refresh">새로 고침</string>
 </resources>

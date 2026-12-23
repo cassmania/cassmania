@@ -31,6 +31,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.Button
@@ -74,12 +76,15 @@ import com.example.ui.components.MacPreferencesDialog
 import com.example.ui.components.MacSegmentedControl
 import com.example.ui.components.MacWindowToolbar
 import com.example.ui.components.OrderBookCard
+import com.example.ui.components.PriceAlertDialog
 import com.example.ui.components.RecentTradesCard
+import com.example.ui.components.TimeframeOverviewCard
 import com.example.ui.components.WatchlistCoinRow
 import com.example.ui.components.WatchlistSearchAndFilterBar
 import com.example.ui.theme.LocalMacPalette
 import com.example.ui.theme.NumericPriceStyle
 import com.example.util.FormatUtils
+import com.example.util.TimeframeOverview
 import kotlinx.coroutines.delay
 
 @Composable
@@ -93,6 +98,12 @@ fun CoinChartDashboardScreen(
     var showFullscreenSearch by remember { mutableStateOf(false) }
     var showBriefingRoom by remember { mutableStateOf(false) }
     var showFullscreenChart by remember { mutableStateOf(false) }
+    var showAlerts by remember { mutableStateOf(false) }
+    // 지금 보는 시간봉은 차트와 같은 실시간 지표로 바꿔 넣는다(표와 차트가 다르게 말하지 않게)
+    val overview = remember(state.overview, state.timeframe, state.indicators) {
+        if (state.indicators.rsi14.isEmpty() || state.isLoadingChart) state.overview
+        else state.overview + (state.timeframe to TimeframeOverview.statusOf(state.timeframe, state.indicators))
+    }
 
     val cycleSort = {
         val all = SortOption.entries
@@ -220,7 +231,9 @@ fun CoinChartDashboardScreen(
                                 spreadPercent = state.orderBook.spreadPercent,
                                 usdKrwRate = state.usdKrwRate,
                                 kimchiPremiumPercent = state.kimchiPremiumPercent,
-                                onToggleFavorite = { viewModel.toggleFavorite(state.selectedSymbol) }
+                                onToggleFavorite = { viewModel.toggleFavorite(state.selectedSymbol) },
+                                hasAlert = state.alerts.any { it.symbol == state.selectedSymbol && it.exchange == state.exchange },
+                                onOpenAlerts = { showAlerts = true }
                             )
 
                             InteractiveCoinChartCard(
@@ -229,30 +242,22 @@ fun CoinChartDashboardScreen(
                                 exchange = state.exchange,
                                 timeframe = state.timeframe,
                                 chartMode = state.chartMode,
-                                showMa = state.showMa,
-                                showBollinger = state.showBollinger,
-                                showVolume = state.showVolume,
-                                showRsi = state.showRsi,
-                                showMacd = state.showMacd,
-                                showStochastic = state.showStochastic,
-                                showSupportResistance = state.showSupportResistance,
-                                showTrendlines = state.showTrendlines,
+                                layers = state.layers,
                                 isLoading = state.isLoadingChart,
                                 onSelectTimeframe = viewModel::selectTimeframe,
                                 onSelectChartMode = viewModel::setChartMode,
-                                onToggleMa = viewModel::toggleMa,
-                                onToggleBollinger = viewModel::toggleBollinger,
-                                onToggleVolume = viewModel::toggleVolume,
-                                onToggleRsi = viewModel::toggleRsi,
-                                onToggleMacd = viewModel::toggleMacd,
-                                onToggleStochastic = viewModel::toggleStochastic,
-                                onToggleSupportResistance = viewModel::toggleSupportResistance,
-                                onToggleTrendlines = viewModel::toggleTrendlines,
+                                onToggleLayer = viewModel::toggleLayer,
                                 onOpenBriefingRoom = { showBriefingRoom = true },
                                 isLoadingOlder = state.isLoadingOlder,
                                 onLoadOlder = viewModel::loadOlderCandles,
                                 onOpenFullscreen = { showFullscreenChart = true },
                                 backtest = state.backtest
+                            )
+
+                            TimeframeOverviewCard(
+                                statuses = overview,
+                                selected = state.timeframe,
+                                onSelectTimeframe = viewModel::selectTimeframe
                             )
 
                             if (isWide) {
@@ -312,7 +317,9 @@ fun CoinChartDashboardScreen(
                             spreadPercent = state.orderBook.spreadPercent,
                             usdKrwRate = state.usdKrwRate,
                             kimchiPremiumPercent = state.kimchiPremiumPercent,
-                            onToggleFavorite = { viewModel.toggleFavorite(state.selectedSymbol) }
+                            onToggleFavorite = { viewModel.toggleFavorite(state.selectedSymbol) },
+                            hasAlert = state.alerts.any { it.symbol == state.selectedSymbol && it.exchange == state.exchange },
+                            onOpenAlerts = { showAlerts = true }
                         )
 
                         InteractiveCoinChartCard(
@@ -321,30 +328,22 @@ fun CoinChartDashboardScreen(
                             exchange = state.exchange,
                             timeframe = state.timeframe,
                             chartMode = state.chartMode,
-                            showMa = state.showMa,
-                            showBollinger = state.showBollinger,
-                            showVolume = state.showVolume,
-                            showRsi = state.showRsi,
-                            showMacd = state.showMacd,
-                            showStochastic = state.showStochastic,
-                            showSupportResistance = state.showSupportResistance,
-                            showTrendlines = state.showTrendlines,
+                            layers = state.layers,
                             isLoading = state.isLoadingChart,
                             onSelectTimeframe = viewModel::selectTimeframe,
                             onSelectChartMode = viewModel::setChartMode,
-                            onToggleMa = viewModel::toggleMa,
-                            onToggleBollinger = viewModel::toggleBollinger,
-                            onToggleVolume = viewModel::toggleVolume,
-                            onToggleRsi = viewModel::toggleRsi,
-                            onToggleMacd = viewModel::toggleMacd,
-                            onToggleStochastic = viewModel::toggleStochastic,
-                            onToggleSupportResistance = viewModel::toggleSupportResistance,
-                            onToggleTrendlines = viewModel::toggleTrendlines,
+                            onToggleLayer = viewModel::toggleLayer,
                             onOpenBriefingRoom = { showBriefingRoom = true },
                             isLoadingOlder = state.isLoadingOlder,
                             onLoadOlder = viewModel::loadOlderCandles,
                             onOpenFullscreen = { showFullscreenChart = true },
                             backtest = state.backtest
+                        )
+
+                        TimeframeOverviewCard(
+                            statuses = overview,
+                            selected = state.timeframe,
+                            onSelectTimeframe = viewModel::selectTimeframe
                         )
 
                         InspectorSection(
@@ -369,26 +368,24 @@ fun CoinChartDashboardScreen(
         MacPreferencesDialog(
             themeMode = state.themeMode,
             koreaColorStyle = state.koreaColorStyle,
-            showMa = state.showMa,
-            showBollinger = state.showBollinger,
-            showVolume = state.showVolume,
-            showRsi = state.showRsi,
-            showMacd = state.showMacd,
-            showStochastic = state.showStochastic,
-            showSupportResistance = state.showSupportResistance,
-            showTrendlines = state.showTrendlines,
+            layers = state.layers,
             exchange = state.exchange,
             onSelectTheme = viewModel::setThemeMode,
             onSetKoreaColor = viewModel::setKoreaColorStyle,
-            onToggleMa = viewModel::toggleMa,
-            onToggleBollinger = viewModel::toggleBollinger,
-            onToggleVolume = viewModel::toggleVolume,
-            onToggleRsi = viewModel::toggleRsi,
-            onToggleMacd = viewModel::toggleMacd,
-            onToggleStochastic = viewModel::toggleStochastic,
-            onToggleSupportResistance = viewModel::toggleSupportResistance,
-            onToggleTrendlines = viewModel::toggleTrendlines,
+            onToggleLayer = viewModel::toggleLayer,
             onDismiss = { showSettingsDialog = false }
+        )
+    }
+
+    if (showAlerts) {
+        PriceAlertDialog(
+            coin = state.selectedCoin,
+            exchange = state.exchange,
+            currentPrice = state.selectedTicker?.price ?: 0.0,
+            alerts = state.alerts,
+            onAdd = viewModel::addPriceAlert,
+            onRemove = viewModel::removePriceAlert,
+            onDismiss = { showAlerts = false }
         )
     }
 
@@ -401,25 +398,11 @@ fun CoinChartDashboardScreen(
             chartMode = state.chartMode,
             candles = state.candles,
             indicators = state.indicators,
-            showMa = state.showMa,
-            showBollinger = state.showBollinger,
-            showVolume = state.showVolume,
-            showRsi = state.showRsi,
-            showMacd = state.showMacd,
-            showStochastic = state.showStochastic,
-            showSupportResistance = state.showSupportResistance,
-            showTrendlines = state.showTrendlines,
+            layers = state.layers,
             isLoading = state.isLoadingChart,
             onSelectTimeframe = viewModel::selectTimeframe,
             onSelectChartMode = viewModel::setChartMode,
-            onToggleMa = viewModel::toggleMa,
-            onToggleBollinger = viewModel::toggleBollinger,
-            onToggleVolume = viewModel::toggleVolume,
-            onToggleRsi = viewModel::toggleRsi,
-            onToggleMacd = viewModel::toggleMacd,
-            onToggleStochastic = viewModel::toggleStochastic,
-            onToggleSupportResistance = viewModel::toggleSupportResistance,
-            onToggleTrendlines = viewModel::toggleTrendlines,
+            onToggleLayer = viewModel::toggleLayer,
             onOpenSearch = { showFullscreenSearch = true },
             onOpenBriefingRoom = { showBriefingRoom = true },
             isLoadingOlder = state.isLoadingOlder,
@@ -552,7 +535,9 @@ private fun HeroCoinHeaderCard(
     spreadPercent: Double,
     usdKrwRate: Double,
     kimchiPremiumPercent: Double?,
-    onToggleFavorite: () -> Unit
+    onToggleFavorite: () -> Unit,
+    hasAlert: Boolean,
+    onOpenAlerts: () -> Unit
 ) {
     val palette = LocalMacPalette.current
     val price = ticker?.price ?: 0.0
@@ -643,6 +628,18 @@ private fun HeroCoinHeaderCard(
                 }
             }
 
+            IconButton(
+                onClick = onOpenAlerts,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("hero_alert_button")
+            ) {
+                Icon(
+                    imageVector = if (hasAlert) Icons.Rounded.Notifications else Icons.Rounded.NotificationsNone,
+                    contentDescription = "가격 알림",
+                    tint = if (hasAlert) palette.accent else palette.textTertiary
+                )
+            }
             IconButton(
                 onClick = onToggleFavorite,
                 modifier = Modifier

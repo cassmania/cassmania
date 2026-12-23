@@ -244,21 +244,39 @@ class CryptoRepository {
         val coin = SupportedCoins.bySymbol(symbol)
         when (exchange) {
             ExchangeSource.BINANCE ->
-                fetchBinanceCandles(coin.binanceSymbol, timeframe, count ?: BINANCE_DEFAULT_CANDLES, before)
+                fetchBinanceCandles(coin.binanceSymbol, timeframe.binanceInterval, count ?: BINANCE_DEFAULT_CANDLES, before)
             ExchangeSource.UPBIT ->
                 fetchUpbitCandles(coin.upbitMarket, timeframe, count ?: upbitDefaultCount(timeframe), before)
         }
     }
 
+    /**
+     * sinceMs 이후의 1분봉. 가격 알림을 15분마다 확인할 때 그 사이 잠깐 닿은 가격도 놓치지 않으려고 쓴다.
+     * sinceMs 가 걸친 첫 1분은 알림을 만들기 전 가격이 섞일 수 있어 뺀다.
+     */
+    suspend fun fetchMinuteCandlesSince(
+        exchange: ExchangeSource,
+        symbol: String,
+        sinceMs: Long
+    ): List<Candle> = withContext(Dispatchers.IO) {
+        val coin = SupportedCoins.bySymbol(symbol)
+        // ponytail: 최대 1000분(약 16시간)까지만 거슬러 본다. 폰이 그보다 오래 꺼져 있었으면 그 앞은 놓친다.
+        val count = ((System.currentTimeMillis() - sinceMs) / 60_000L + 2).coerceIn(2, 1000).toInt()
+        when (exchange) {
+            ExchangeSource.BINANCE -> fetchBinanceCandles(coin.binanceSymbol, "1m", count)
+            ExchangeSource.UPBIT -> fetchUpbitPages(coin.upbitMarket, "v1/candles/minutes/1", count, null)
+        }.filter { it.timestampMs >= sinceMs }
+    }
+
     private suspend fun fetchBinanceCandles(
         binanceSymbol: String,
-        timeframe: Timeframe,
+        interval: String,
         count: Int,
         before: Long? = null
     ): List<Candle> {
         val end = if (before != null) "&endTime=${before - 1}" else ""
         val json = executeBinanceGet(
-            "/api/v3/klines?symbol=$binanceSymbol&interval=${timeframe.binanceInterval}&limit=${count.coerceIn(1, 1000)}$end"
+            "/api/v3/klines?symbol=$binanceSymbol&interval=$interval&limit=${count.coerceIn(1, 1000)}$end"
         )
         val array = JSONArray(json)
         val list = ArrayList<Candle>(array.length())
@@ -292,6 +310,35 @@ class CryptoRepository {
         val factor = timeframe.upbitAggregationFactor
         // 묶음 하나가 덜 찬 채로 시작할 수 있어 factor 만큼 더 받는다
         val needBase = (count * factor + factor).coerceAtMost(UPBIT_PAGE * 5)
+        val sorted = fetchUpbitPages(market, timeframe.upbitEndpoint, needBase, before)
+        if (factor <= 1) return sorted.takeLast(count)
+
+        val groups = sorted.groupBy { timeframe.bucketStart(it.timestampMs) }.entries.sortedBy { it.key }
+        return groups
+            .filterIndexed { i, g ->
+                // 맨 앞 묶음이 덜 찼으면(4시간봉 일부만) 고가·저가가 틀리므로 버린다. 맨 뒤는 진행 중인 봉이라 둔다.
+                i == groups.lastIndex || g.value.size >= factor
+            }
+            .map { (bucketTs, group) ->
+                Candle(
+                    timestampMs = bucketTs,
+                    open = group.first().open,
+                    high = group.maxOf { it.high },
+                    low = group.minOf { it.low },
+                    close = group.last().close,
+                    volume = group.sumOf { it.volume }
+                )
+            }
+            .takeLast(count)
+    }
+
+    /** 업비트 봉을 200개씩 나눠 받아 시간순으로 돌려준다. */
+    private suspend fun fetchUpbitPages(
+        market: String,
+        endpoint: String,
+        needBase: Int,
+        before: Long?
+    ): List<Candle> {
         val fmt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US).apply {
             timeZone = java.util.TimeZone.getTimeZone("UTC")
         }
@@ -304,7 +351,7 @@ class CryptoRepository {
                 "&to=" + java.net.URLEncoder.encode(fmt.format(java.util.Date(cursor)) + "Z", "UTF-8")
             } else ""
             val array = JSONArray(
-                executeGet("https://api.upbit.com/${timeframe.upbitEndpoint}?market=$market&count=$pageSize$to")
+                executeGet("https://api.upbit.com/$endpoint?market=$market&count=$pageSize$to")
             )
             if (array.length() == 0) break
             var oldest = Long.MAX_VALUE
@@ -326,26 +373,7 @@ class CryptoRepository {
             if (array.length() < pageSize) break
             cursor = oldest
         }
-        val sorted = raw.distinctBy { it.timestampMs }.sortedBy { it.timestampMs }
-        if (factor <= 1) return sorted.takeLast(count)
-
-        val groups = sorted.groupBy { timeframe.bucketStart(it.timestampMs) }.entries.sortedBy { it.key }
-        return groups
-            .filterIndexed { i, g ->
-                // 맨 앞 묶음이 덜 찼으면(4시간봉 일부만) 고가·저가가 틀리므로 버린다. 맨 뒤는 진행 중인 봉이라 둔다.
-                i == groups.lastIndex || g.value.size >= factor
-            }
-            .map { (bucketTs, group) ->
-                Candle(
-                    timestampMs = bucketTs,
-                    open = group.first().open,
-                    high = group.maxOf { it.high },
-                    low = group.minOf { it.low },
-                    close = group.last().close,
-                    volume = group.sumOf { it.volume }
-                )
-            }
-            .takeLast(count)
+        return raw.distinctBy { it.timestampMs }.sortedBy { it.timestampMs }
     }
 
     suspend fun fetchOrderBook(

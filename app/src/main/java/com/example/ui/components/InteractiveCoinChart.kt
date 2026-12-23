@@ -51,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -71,14 +72,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.Candle
+import com.example.data.model.ChartLayer
 import com.example.data.model.ChartMode
 import com.example.data.model.ExchangeSource
 import com.example.data.model.Timeframe
 import com.example.ui.theme.LocalMacPalette
 import com.example.ui.theme.NumericPriceStyle
+import com.example.util.AdxPoint
 import com.example.util.BollingerPoint
 import com.example.util.MacdPoint
 import com.example.util.StochasticPoint
+import com.example.util.SupertrendPoint
 import com.example.util.FormatUtils
 import com.example.util.BacktestReport
 import com.example.util.TechnicalIndicators
@@ -96,25 +100,11 @@ fun InteractiveCoinChartCard(
     exchange: ExchangeSource,
     timeframe: Timeframe,
     chartMode: ChartMode,
-    showMa: Boolean,
-    showBollinger: Boolean,
-    showVolume: Boolean,
-    showRsi: Boolean,
-    showMacd: Boolean,
-    showStochastic: Boolean,
-    showSupportResistance: Boolean,
-    showTrendlines: Boolean,
+    layers: Set<ChartLayer>,
     isLoading: Boolean,
     onSelectTimeframe: (Timeframe) -> Unit,
     onSelectChartMode: (ChartMode) -> Unit,
-    onToggleMa: () -> Unit,
-    onToggleBollinger: () -> Unit,
-    onToggleVolume: () -> Unit,
-    onToggleRsi: () -> Unit,
-    onToggleMacd: () -> Unit,
-    onToggleStochastic: () -> Unit,
-    onToggleSupportResistance: () -> Unit,
-    onToggleTrendlines: () -> Unit,
+    onToggleLayer: (ChartLayer) -> Unit,
     onOpenBriefingRoom: () -> Unit,
     onOpenFullscreen: () -> Unit,
     modifier: Modifier = Modifier,
@@ -123,6 +113,8 @@ fun InteractiveCoinChartCard(
     backtest: BacktestReport? = null
 ) {
     val palette = LocalMacPalette.current
+    val showSupportResistance = ChartLayer.SUPPORT_RESISTANCE in layers
+    val showTrendlines = ChartLayer.TRENDLINES in layers
     var selectedCandleIndex by remember(candles.size, timeframe, exchange) { mutableStateOf<Int?>(null) }
 
     var spanF by remember { mutableFloatStateOf(72f) }
@@ -239,62 +231,7 @@ fun InteractiveCoinChartCard(
                 )
             }
 
-            IndicatorChip(
-                label = "지지·저항",
-                active = showSupportResistance,
-                dotColor = palette.bullColor,
-                onClick = onToggleSupportResistance,
-                modifier = Modifier.testTag("toggle_sr")
-            )
-            IndicatorChip(
-                label = "추세선",
-                active = showTrendlines,
-                dotColor = palette.amber,
-                onClick = onToggleTrendlines,
-                modifier = Modifier.testTag("toggle_trendline")
-            )
-            IndicatorChip(
-                label = "MA 7·25·99",
-                active = showMa,
-                dotColor = palette.ma7Color,
-                onClick = onToggleMa,
-                modifier = Modifier.testTag("toggle_ma")
-            )
-            IndicatorChip(
-                label = "볼린저밴드",
-                active = showBollinger,
-                dotColor = palette.accent,
-                onClick = onToggleBollinger,
-                modifier = Modifier.testTag("toggle_bollinger")
-            )
-            IndicatorChip(
-                label = stringResource(R.string.indicator_volume),
-                active = showVolume,
-                dotColor = palette.bullColor,
-                onClick = onToggleVolume,
-                modifier = Modifier.testTag("toggle_volume")
-            )
-            IndicatorChip(
-                label = "RSI(14)",
-                active = showRsi,
-                dotColor = palette.ma25Color,
-                onClick = onToggleRsi,
-                modifier = Modifier.testTag("toggle_rsi")
-            )
-            IndicatorChip(
-                label = "MACD",
-                active = showMacd,
-                dotColor = palette.accent,
-                onClick = onToggleMacd,
-                modifier = Modifier.testTag("toggle_macd")
-            )
-            IndicatorChip(
-                label = "스토캐스틱",
-                active = showStochastic,
-                dotColor = palette.ma7Color,
-                onClick = onToggleStochastic,
-                modifier = Modifier.testTag("toggle_stochastic")
-            )
+            LayerChips(layers = layers, onToggle = onToggleLayer)
         }
 
         // Price Structure (Support / Resistance / Trendline) Readout Strip
@@ -328,8 +265,7 @@ fun InteractiveCoinChartCard(
             OverlayLegendRow(
                 indicators = indicators,
                 exchange = exchange,
-                showMa = showMa,
-                showBollinger = showBollinger
+                layers = layers
             )
         }
 
@@ -344,7 +280,7 @@ fun InteractiveCoinChartCard(
                     "(${rec.samples}회, 무작위 ${(rec.baselineRate * 100).roundToInt()}%) ›"
                 cand != null -> "확정된 추천 없음 · 후보 ${cand.name} ${(cand.hitRate * 100).roundToInt()}% " +
                     "(${cand.samples}회, 무작위 ${(cand.baselineRate * 100).roundToInt()}%) — 우연일 수 있어요 ›"
-                report.best != null -> "믿을 만한 지표 없음 · 8개 모두 무작위로 들어간 것과 구분되지 않아요 ›"
+                report.best != null -> "믿을 만한 지표 없음 · ${report.results.size}개 모두 무작위와 비슷해요 ›"
                 else -> "신호가 20회 넘게 나온 지표가 아직 없어요 · 과거 봉을 더 불러오면 채점돼요 ›"
             }
             Text(
@@ -397,19 +333,12 @@ fun InteractiveCoinChartCard(
                 else -> {
                     CandleAndLineCanvas(
                         visibleCandles = visibleCandles,
-                        visibleMa7 = vis.ma7,
-                        visibleMa25 = vis.ma25,
-                        visibleMa99 = vis.ma99,
-                        visibleBb = vis.bb,
+                        vis = vis,
                         priceStructure = visibleStructure,
                         exchange = exchange,
                         timeframe = timeframe,
                         chartMode = chartMode,
-                        showMa = showMa,
-                        showBollinger = showBollinger,
-                        showVolume = showVolume,
-                        showSupportResistance = showSupportResistance,
-                        showTrendlines = showTrendlines,
+                        layers = layers,
                         selectedVisibleIndex = selectedVisibleIdx,
                         onSelectVisibleIndex = { visIdx ->
                             selectedCandleIndex = if (visIdx == null) null else offsetFromFull + visIdx
@@ -424,24 +353,7 @@ fun InteractiveCoinChartCard(
 
         // Sub-Chart Oscillators (synchronized with main chart crosshair)
         if (candles.isNotEmpty()) {
-            if (showRsi) {
-                RsiSubChart(
-                    visibleRsi = vis.rsi,
-                    selectedVisibleIndex = selectedVisibleIdx
-                )
-            }
-            if (showMacd) {
-                MacdSubChart(
-                    visibleMacd = vis.macd,
-                    selectedVisibleIndex = selectedVisibleIdx
-                )
-            }
-            if (showStochastic) {
-                StochasticSubChart(
-                    visibleStoch = vis.stoch,
-                    selectedVisibleIndex = selectedVisibleIdx
-                )
-            }
+            OscillatorStack(layers = layers, vis = vis, selectedVisibleIndex = selectedVisibleIdx)
         }
     }
 }
@@ -578,10 +490,12 @@ internal fun SignalSummaryBadge(
 internal fun OverlayLegendRow(
     indicators: TechnicalIndicatorData,
     exchange: ExchangeSource,
-    showMa: Boolean,
-    showBollinger: Boolean
+    layers: Set<ChartLayer>
 ) {
     val palette = LocalMacPalette.current
+    val showMa = ChartLayer.MA in layers
+    val showBollinger = ChartLayer.BOLLINGER in layers
+    val showSupertrend = ChartLayer.SUPERTREND in layers
     FlowRow(
         modifier = Modifier
             .fillMaxWidth()
@@ -606,7 +520,16 @@ internal fun OverlayLegendRow(
                 OverlayLegendItem("BB하", FormatUtils.formatPrice(bb.lower, exchange), palette.accent)
             }
         }
-        if (!showMa && !showBollinger) {
+        if (showSupertrend) {
+            indicators.supertrend.lastOrNull()?.let { st ->
+                OverlayLegendItem(
+                    if (st.up) "슈퍼트렌드 ▲" else "슈퍼트렌드 ▼",
+                    FormatUtils.formatPrice(st.value, exchange),
+                    if (st.up) palette.bullColor else palette.bearColor
+                )
+            }
+        }
+        if (!showMa && !showBollinger && !showSupertrend) {
             Text(
                 text = "차트를 터치·드래그하면 시세와 보조지표를 함께 확인할 수 있습니다",
                 style = MaterialTheme.typography.bodySmall,
@@ -672,6 +595,27 @@ internal fun ChartTypeChip(
             style = MaterialTheme.typography.labelMedium,
             color = if (selected) palette.textPrimary else palette.textSecondary,
             maxLines = 1
+        )
+    }
+}
+
+/** 지표 켜고 끄기 버튼 줄(대시보드·전체화면 공용) */
+@Composable
+internal fun LayerChips(layers: Set<ChartLayer>, onToggle: (ChartLayer) -> Unit) {
+    val palette = LocalMacPalette.current
+    ChartLayer.entries.forEach { layer ->
+        IndicatorChip(
+            label = layer.chipLabel,
+            active = layer in layers,
+            dotColor = when (layer) {
+                ChartLayer.SUPPORT_RESISTANCE, ChartLayer.VOLUME, ChartLayer.SUPERTREND -> palette.bullColor
+                ChartLayer.TRENDLINES, ChartLayer.CCI -> palette.amber
+                ChartLayer.MA, ChartLayer.STOCHASTIC -> palette.ma7Color
+                ChartLayer.RSI, ChartLayer.ADX -> palette.ma25Color
+                ChartLayer.BOLLINGER, ChartLayer.MACD -> palette.accent
+            },
+            onClick = { onToggle(layer) },
+            modifier = Modifier.testTag("toggle_${layer.name.lowercase()}")
         )
     }
 }
@@ -776,25 +720,28 @@ private fun HudStat(label: String, value: String, valueColor: Color) {
 @Composable
 internal fun CandleAndLineCanvas(
     visibleCandles: List<Candle>,
-    visibleMa7: List<Double?>,
-    visibleMa25: List<Double?>,
-    visibleMa99: List<Double?>,
-    visibleBb: List<BollingerPoint?>,
+    vis: VisibleIndicators,
     priceStructure: PriceStructureData,
     exchange: ExchangeSource,
     timeframe: Timeframe,
     chartMode: ChartMode,
-    showMa: Boolean,
-    showBollinger: Boolean,
-    showVolume: Boolean,
-    showSupportResistance: Boolean,
-    showTrendlines: Boolean,
+    layers: Set<ChartLayer>,
     selectedVisibleIndex: Int?,
     onSelectVisibleIndex: (Int?) -> Unit,
     modifier: Modifier = Modifier,
     onZoom: ((Float) -> Unit)? = null,
     onPan: ((Float) -> Unit)? = null
 ) {
+    val showMa = ChartLayer.MA in layers
+    val showBollinger = ChartLayer.BOLLINGER in layers
+    val showVolume = ChartLayer.VOLUME in layers
+    val showSupportResistance = ChartLayer.SUPPORT_RESISTANCE in layers
+    val showTrendlines = ChartLayer.TRENDLINES in layers
+    val showSupertrend = ChartLayer.SUPERTREND in layers
+    val visibleMa7 = vis.ma7
+    val visibleMa25 = vis.ma25
+    val visibleMa99 = vis.ma99
+    val visibleBb = vis.bb
     val panCb by rememberUpdatedState(onPan)
     val selectCb by rememberUpdatedState(onSelectVisibleIndex)
     val visibleCountState by rememberUpdatedState(visibleCandles.size)
@@ -804,8 +751,7 @@ internal fun CandleAndLineCanvas(
     val zoomCb by rememberUpdatedState(onZoom)
 
     val minLow = remember(
-        visibleCandles, visibleMa7, visibleMa25, visibleMa99, visibleBb,
-        priceStructure, showMa, showBollinger, showSupportResistance, showTrendlines
+        visibleCandles, vis, priceStructure, layers
     ) {
         var low = visibleCandles.minOf { it.low }
         if (showMa) {
@@ -815,6 +761,9 @@ internal fun CandleAndLineCanvas(
         }
         if (showBollinger) {
             visibleBb.filterNotNull().minOfOrNull { it.lower }?.let { low = minOf(low, it) }
+        }
+        if (showSupertrend) {
+            vis.supertrend.minOfOrNull { it?.value ?: low }?.let { low = minOf(low, it) }
         }
         if (showSupportResistance) {
             priceStructure.supportLevels.minOfOrNull { it.price }?.let { low = minOf(low, it) }
@@ -827,8 +776,7 @@ internal fun CandleAndLineCanvas(
         low
     }
     val maxHigh = remember(
-        visibleCandles, visibleMa7, visibleMa25, visibleMa99, visibleBb,
-        priceStructure, showMa, showBollinger, showSupportResistance, showTrendlines
+        visibleCandles, vis, priceStructure, layers
     ) {
         var high = visibleCandles.maxOf { it.high }
         if (showMa) {
@@ -838,6 +786,9 @@ internal fun CandleAndLineCanvas(
         }
         if (showBollinger) {
             visibleBb.filterNotNull().maxOfOrNull { it.upper }?.let { high = maxOf(high, it) }
+        }
+        if (showSupertrend) {
+            vis.supertrend.maxOfOrNull { it?.value ?: high }?.let { high = maxOf(high, it) }
         }
         if (showSupportResistance) {
             priceStructure.resistanceLevels.maxOfOrNull { it.price }?.let { high = maxOf(high, it) }
@@ -1022,29 +973,6 @@ internal fun CandleAndLineCanvas(
                                     )
                                 }
                             }
-                            val labelResult = textMeasurer.measure(
-                                text = "R${idx + 1} ${FormatUtils.formatAxisPrice(level.price, exchange)}",
-                                style = TextStyle(
-                                    color = Color.White,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            )
-                            val padX = 4.dp.toPx()
-                            val padY = 2.dp.toPx()
-                            val boxW = labelResult.size.width + padX * 2
-                            val boxH = labelResult.size.height + padY * 2
-                            val tagY = (y - boxH / 2f).coerceIn(2.dp.toPx(), priceZoneH - boxH - 2.dp.toPx())
-                            drawRoundRect(
-                                color = palette.bearColor.copy(alpha = 0.88f),
-                                topLeft = Offset(4.dp.toPx(), tagY),
-                                size = Size(boxW, boxH),
-                                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-                            )
-                            drawText(
-                                textLayoutResult = labelResult,
-                                topLeft = Offset(4.dp.toPx() + padX, tagY + padY)
-                            )
                         }
 
                         priceStructure.supportLevels.forEachIndexed { idx, level ->
@@ -1067,29 +995,6 @@ internal fun CandleAndLineCanvas(
                                     )
                                 }
                             }
-                            val labelResult = textMeasurer.measure(
-                                text = "S${idx + 1} ${FormatUtils.formatAxisPrice(level.price, exchange)}",
-                                style = TextStyle(
-                                    color = Color.White,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            )
-                            val padX = 4.dp.toPx()
-                            val padY = 2.dp.toPx()
-                            val boxW = labelResult.size.width + padX * 2
-                            val boxH = labelResult.size.height + padY * 2
-                            val tagY = (y - boxH / 2f).coerceIn(2.dp.toPx(), priceZoneH - boxH - 2.dp.toPx())
-                            drawRoundRect(
-                                color = palette.bullColor.copy(alpha = 0.88f),
-                                topLeft = Offset(4.dp.toPx(), tagY),
-                                size = Size(boxW, boxH),
-                                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-                            )
-                            drawText(
-                                textLayoutResult = labelResult,
-                                topLeft = Offset(4.dp.toPx() + padX, tagY + padY)
-                            )
                         }
                     }
 
@@ -1173,6 +1078,29 @@ internal fun CandleAndLineCanvas(
                         drawMaPath(visibleMa99, slotW, ::priceToY, palette.accent.copy(alpha = 0.85f), 1.3.dp.toPx())
                     }
 
+                    // 슈퍼트렌드: 상승이면 봉 아래, 하락이면 봉 위. 방향이 바뀌는 곳에서 선을 끊는다
+                    if (showSupertrend) {
+                        val pts = vis.supertrend
+                        for (up in listOf(true, false)) {
+                            val path = Path()
+                            var prevIn = false
+                            pts.forEachIndexed { idx, p ->
+                                val on = p != null && p.up == up
+                                if (on) {
+                                    val x = idx * slotW + slotW / 2f
+                                    val y = priceToY(p.value)
+                                    if (prevIn) path.lineTo(x, y) else path.moveTo(x, y)
+                                }
+                                prevIn = on
+                            }
+                            drawPath(
+                                path = path,
+                                color = if (up) palette.bullColor else palette.bearColor,
+                                style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            )
+                        }
+                    }
+
                     // Trendlines (Uptrend Support & Downtrend Resistance)
                     if (showTrendlines) {
                         priceStructure.uptrendLine?.let { trend ->
@@ -1193,6 +1121,36 @@ internal fun CandleAndLineCanvas(
                                 projDash = PathEffect.dashPathEffect(floatArrayOf(8f, 5f), 0f)
                             )
                         }
+                    }
+
+                    // 지지·저항 이름표. 봉에 가려지지 않게 맨 위에 그리고, 가까운 것끼리는 옆으로 비켜 놓는다
+                    if (showSupportResistance) {
+                        val placed = mutableListOf<Rect>()
+                        fun drawTag(name: String, price: Double, color: Color) {
+                            val label = textMeasurer.measure(
+                                text = "$name ${FormatUtils.formatAxisPrice(price, exchange)}",
+                                style = TextStyle(color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            )
+                            val padX = 4.dp.toPx()
+                            val padY = 2.dp.toPx()
+                            val boxW = label.size.width + padX * 2
+                            val boxH = label.size.height + padY * 2
+                            val top = (priceToY(price) - boxH / 2f).coerceIn(2.dp.toPx(), priceZoneH - boxH - 2.dp.toPx())
+                            var left = 4.dp.toPx()
+                            placed.sortedBy { it.left }.forEach {
+                                if (top < it.bottom && top + boxH > it.top) left = maxOf(left, it.right + 3.dp.toPx())
+                            }
+                            placed += Rect(left, top, left + boxW, top + boxH)
+                            drawRoundRect(
+                                color = color,
+                                topLeft = Offset(left, top),
+                                size = Size(boxW, boxH),
+                                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                            )
+                            drawText(textLayoutResult = label, topLeft = Offset(left + padX, top + padY))
+                        }
+                        priceStructure.resistanceLevels.forEachIndexed { i, level -> drawTag("R${i + 1}", level.price, palette.bearColor) }
+                        priceStructure.supportLevels.forEachIndexed { i, level -> drawTag("S${i + 1}", level.price, palette.bullColor) }
                     }
 
                     // Live Current Price Line
@@ -1356,7 +1314,10 @@ internal class VisibleIndicators(
     val bb: List<BollingerPoint?>,
     val rsi: List<Double?>,
     val macd: List<MacdPoint?>,
-    val stoch: List<StochasticPoint?>
+    val stoch: List<StochasticPoint?>,
+    val supertrend: List<SupertrendPoint?>,
+    val cci: List<Double?>,
+    val adx: List<AdxPoint?>
 )
 
 private fun <T> List<T>.window(from: Int, count: Int): List<T> {
@@ -1379,6 +1340,9 @@ internal fun rememberVisibleIndicators(
         bb = indicators.bollinger.window(from, count),
         rsi = indicators.rsi14.window(from, count),
         macd = indicators.macd.window(from, count),
-        stoch = indicators.stochastic.window(from, count)
+        stoch = indicators.stochastic.window(from, count),
+        supertrend = indicators.supertrend.window(from, count),
+        cci = indicators.cci20.window(from, count),
+        adx = indicators.adx14.window(from, count)
     )
 }

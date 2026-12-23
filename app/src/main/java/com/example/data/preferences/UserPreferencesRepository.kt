@@ -8,8 +8,10 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.model.ChartLayer
 import com.example.data.model.ChartMode
 import com.example.data.model.ExchangeSource
+import com.example.data.model.PriceAlert
 import com.example.data.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -22,15 +24,9 @@ data class UserSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val koreaColorStyle: Boolean = true,
     val chartMode: ChartMode = ChartMode.CANDLE,
-    val showMa: Boolean = true,
-    val showBollinger: Boolean = false,
-    val showVolume: Boolean = true,
-    val showRsi: Boolean = true,
-    val showMacd: Boolean = true,
-    val showStochastic: Boolean = false,
-    val showSupportResistance: Boolean = true,
-    val showTrendlines: Boolean = true,
-    val favoriteSymbols: Set<String> = setOf("BTC", "ETH", "SOL", "XRP")
+    val layers: Set<ChartLayer> = ChartLayer.DEFAULTS,
+    val favoriteSymbols: Set<String> = setOf("BTC", "ETH", "SOL", "XRP"),
+    val alerts: List<PriceAlert> = emptyList()
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -41,15 +37,8 @@ class UserPreferencesRepository(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val KOREA_COLOR_STYLE = booleanPreferencesKey("korea_color_style")
         val CHART_MODE = stringPreferencesKey("chart_mode")
-        val SHOW_MA = booleanPreferencesKey("show_ma")
-        val SHOW_BOLLINGER = booleanPreferencesKey("show_bollinger")
-        val SHOW_VOLUME = booleanPreferencesKey("show_volume")
-        val SHOW_RSI = booleanPreferencesKey("show_rsi")
-        val SHOW_MACD = booleanPreferencesKey("show_macd")
-        val SHOW_STOCHASTIC = booleanPreferencesKey("show_stochastic")
-        val SHOW_SUPPORT_RESISTANCE = booleanPreferencesKey("show_support_resistance")
-        val SHOW_TRENDLINES = booleanPreferencesKey("show_trendlines")
         val FAVORITES = stringSetPreferencesKey("favorite_symbols")
+        val ALERTS = stringSetPreferencesKey("price_alerts")
     }
 
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { prefs ->
@@ -65,15 +54,11 @@ class UserPreferencesRepository(private val context: Context) {
             chartMode = prefs[Keys.CHART_MODE]?.let {
                 runCatching { ChartMode.valueOf(it) }.getOrNull()
             } ?: ChartMode.CANDLE,
-            showMa = prefs[Keys.SHOW_MA] ?: true,
-            showBollinger = prefs[Keys.SHOW_BOLLINGER] ?: false,
-            showVolume = prefs[Keys.SHOW_VOLUME] ?: true,
-            showRsi = prefs[Keys.SHOW_RSI] ?: true,
-            showMacd = prefs[Keys.SHOW_MACD] ?: true,
-            showStochastic = prefs[Keys.SHOW_STOCHASTIC] ?: false,
-            showSupportResistance = prefs[Keys.SHOW_SUPPORT_RESISTANCE] ?: true,
-            showTrendlines = prefs[Keys.SHOW_TRENDLINES] ?: true,
-            favoriteSymbols = prefs[Keys.FAVORITES] ?: setOf("BTC", "ETH", "SOL", "XRP")
+            layers = ChartLayer.entries
+                .filter { prefs[booleanPreferencesKey(it.prefKey)] ?: it.defaultOn }
+                .toSet(),
+            favoriteSymbols = prefs[Keys.FAVORITES] ?: setOf("BTC", "ETH", "SOL", "XRP"),
+            alerts = decodeAlerts(prefs[Keys.ALERTS])
         )
     }
 
@@ -97,36 +82,45 @@ class UserPreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.CHART_MODE] = mode.name }
     }
 
-    suspend fun setShowMa(show: Boolean) {
-        context.dataStore.edit { it[Keys.SHOW_MA] = show }
+    suspend fun setLayer(layer: ChartLayer, show: Boolean) {
+        context.dataStore.edit { it[booleanPreferencesKey(layer.prefKey)] = show }
     }
 
-    suspend fun setShowBollinger(show: Boolean) {
-        context.dataStore.edit { it[Keys.SHOW_BOLLINGER] = show }
+    private fun decodeAlerts(raw: Set<String>?): List<PriceAlert> =
+        raw.orEmpty().mapNotNull(PriceAlert::decode).sortedWith(compareBy({ it.symbol }, { it.target }))
+
+    /** 같은 알림이 이미 있거나 개수 상한이면 넣지 않고 false */
+    suspend fun addAlert(alert: PriceAlert): Boolean {
+        var added = false
+        context.dataStore.edit { prefs ->
+            val current = decodeAlerts(prefs[Keys.ALERTS])
+            added = current.size < PriceAlert.MAX_ALERTS && current.none { it.key == alert.key }
+            if (added) prefs[Keys.ALERTS] = (current + alert).map { it.encode() }.toSet()
+        }
+        return added
     }
 
-    suspend fun setShowVolume(show: Boolean) {
-        context.dataStore.edit { it[Keys.SHOW_VOLUME] = show }
+    /** 지웠으면 true. 화면과 백그라운드가 동시에 같은 알림을 울리지 않게, 지운 쪽만 알림을 띄운다. */
+    suspend fun removeAlert(alert: PriceAlert): Boolean {
+        var removed = false
+        context.dataStore.edit { prefs ->
+            val current = decodeAlerts(prefs[Keys.ALERTS])
+            val next = current.filter { it.key != alert.key }
+            removed = next.size < current.size
+            if (removed) prefs[Keys.ALERTS] = next.map { it.encode() }.toSet()
+        }
+        return removed
     }
 
-    suspend fun setShowRsi(show: Boolean) {
-        context.dataStore.edit { it[Keys.SHOW_RSI] = show }
-    }
-
-    suspend fun setShowMacd(show: Boolean) {
-        context.dataStore.edit { it[Keys.SHOW_MACD] = show }
-    }
-
-    suspend fun setShowStochastic(show: Boolean) {
-        context.dataStore.edit { it[Keys.SHOW_STOCHASTIC] = show }
-    }
-
-    suspend fun setShowSupportResistance(show: Boolean) {
-        context.dataStore.edit { it[Keys.SHOW_SUPPORT_RESISTANCE] = show }
-    }
-
-    suspend fun setShowTrendlines(show: Boolean) {
-        context.dataStore.edit { it[Keys.SHOW_TRENDLINES] = show }
+    /** 확인한 시각을 앞으로 옮긴다. 그 사이 지워진 알림은 되살리지 않는다. */
+    suspend fun markAlertsChecked(checked: Map<String, Long>) {
+        if (checked.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            prefs[Keys.ALERTS] = decodeAlerts(prefs[Keys.ALERTS])
+                .map { a -> checked[a.key]?.let { a.copy(checkedUntilMs = maxOf(a.checkedUntilMs, it)) } ?: a }
+                .map { it.encode() }
+                .toSet()
+        }
     }
 
     suspend fun toggleFavorite(symbol: String) {

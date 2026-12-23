@@ -573,7 +573,7 @@ private fun BacktestRecommendationCard(
         Text(
             text = "불러온 ${candles.size}봉(진행 중인 마지막 봉 제외)에 지표별 매수·매도 신호를 대입해, 신호 뒤 ${horizon}봉 지나 방향이 맞았는지 셌습니다. " +
                 "'무작위'는 같은 기간 아무 때나 같은 방향으로 들어갔을 때의 적중률입니다. " +
-                "추천은 ① 신호 20회 이상 ② 지표 8개를 동시에 비교한 만큼 엄격하게 잡은 신뢰 하한이 무작위보다 높음 " +
+                "추천은 ① 신호 20회 이상 ② 지표 11개를 동시에 비교한 만큼 엄격하게 잡은 신뢰 하한이 무작위보다 높음 " +
                 "③ 기간 앞·뒤 절반 모두 무작위보다 높음 ④ 왕복 수수료 ${"%.1f".format(feePct)}%를 빼고도 평균 수익이 플러스, 네 가지를 모두 넘을 때만 합니다.",
             style = MaterialTheme.typography.bodySmall,
             color = palette.textSecondary
@@ -603,8 +603,8 @@ private fun BacktestRecommendationCard(
                     rec != null -> "추천: ${rec.name} — 네 가지 기준을 모두 넘었습니다."
                     best == null -> "신호가 20회 넘게 나온 지표가 없습니다. 과거 데이터를 더 불러오세요."
                     report!!.candidate != null -> "확정된 추천은 없습니다. 후보는 ${report!!.candidate!!.name}이지만 " +
-                        "지표 8개를 함께 비교한 기준으로는 아직 우연과 구분되지 않습니다."
-                    else -> "추천할 만큼 믿을 만한 지표가 없습니다. 8개 모두 무작위로 들어간 것과 구분되지 않습니다."
+                        "지표 ${report!!.results.size}개를 함께 비교한 기준으로는 아직 우연과 구분되지 않습니다."
+                    else -> "추천할 만큼 믿을 만한 지표가 없습니다. ${report!!.results.size}개 모두 무작위로 들어간 것과 구분되지 않습니다."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,

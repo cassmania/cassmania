@@ -23,8 +23,8 @@ data class BacktestResult(
 ) {
     val hitRate: Double get() = if (samples == 0) 0.0 else hits.toDouble() / samples
     /**
-     * 적중률 신뢰 하한(Wilson). 지표 8개를 한꺼번에 비교하므로 우연히 하나가 좋아 보이는 것을 막기 위해
-     * 단측 95% 에 본페로니 보정(0.05/8)을 한 z = 2.50 을 쓴다. 표본이 적을수록 낮아진다.
+     * 적중률 신뢰 하한(Wilson). 지표 11개를 한꺼번에 비교하므로 우연히 하나가 좋아 보이는 것을 막기 위해
+     * 단측 95% 에 본페로니 보정(0.05/11)을 한 z = 2.61 을 쓴다(지표를 더하면 함께 올릴 것). 표본이 적을수록 낮아진다.
      */
     val wilsonLower: Double get() = wilsonLowerBound(hits, samples, Z_ADJUSTED)
     /** 무작위 대비 우위의 보수적 추정치. 순위는 이 값으로 매긴다. */
@@ -44,7 +44,7 @@ data class BacktestResult(
 
     companion object {
         const val MIN_SAMPLES = 20
-        const val Z_ADJUSTED = 2.50
+        const val Z_ADJUSTED = 2.61
     }
 }
 
@@ -162,6 +162,23 @@ object IndicatorBacktest {
                     c == -1 && d > 80.0 -> -1
                     else -> 0
                 }
+            },
+            Triple("슈퍼트렌드 전환", "하락에서 상승으로 바뀌면 매수 · 반대면 매도") { i ->
+                val a = ind.supertrend.getOrNull(i - 1)
+                val b = ind.supertrend.getOrNull(i)
+                if (a == null || b == null || a.up == b.up) 0 else if (b.up) 1 else -1
+            },
+            Triple("CCI ±100 복귀", "-100 위로 복귀 매수 · +100 아래로 이탈 매도") { i ->
+                when {
+                    crossLevel(ind.cci20, -100.0, i) == 1 -> 1
+                    crossLevel(ind.cci20, 100.0, i) == -1 -> -1
+                    else -> 0
+                }
+            },
+            Triple("DI 교차 (ADX 20↑)", "추세가 있을 때 +DI가 -DI를 넘으면 매수") { i ->
+                val a = ind.adx14.getOrNull(i - 1)
+                val b = ind.adx14.getOrNull(i)
+                if ((b?.adx ?: 0.0) < 20.0) 0 else cross(a?.plusDi, a?.minusDi, b?.plusDi, b?.minusDi)
             }
         )
 
