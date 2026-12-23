@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.model.Candle
+import com.example.data.model.ChartLayer
 import com.example.data.model.ChartMode
 import com.example.data.model.CoinTicker
 import com.example.data.model.ConnectionStatus
@@ -11,6 +12,7 @@ import com.example.data.model.ExchangeSource
 import com.example.data.model.InspectorTab
 import com.example.data.model.MarketSearchItem
 import com.example.data.model.OrderBookState
+import com.example.data.model.PriceAlert
 import com.example.data.model.SortOption
 import com.example.data.model.SupportedCoins
 import com.example.data.model.ThemeMode
@@ -23,6 +25,10 @@ import com.example.util.TechnicalIndicatorData
 import com.example.util.TechnicalIndicators
 import com.example.util.BacktestReport
 import com.example.util.IndicatorBacktest
+import com.example.util.TimeframeOverview
+import com.example.util.TimeframeStatus
+import com.example.alerts.PriceAlerts
+import com.example.widget.PriceWidget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -45,14 +51,7 @@ data class DashboardUiState(
     val selectedSymbol: String = "BTC",
     val timeframe: Timeframe = Timeframe.D1,
     val chartMode: ChartMode = ChartMode.CANDLE,
-    val showMa: Boolean = true,
-    val showBollinger: Boolean = false,
-    val showVolume: Boolean = true,
-    val showRsi: Boolean = true,
-    val showMacd: Boolean = true,
-    val showStochastic: Boolean = false,
-    val showSupportResistance: Boolean = true,
-    val showTrendlines: Boolean = true,
+    val layers: Set<ChartLayer> = ChartLayer.DEFAULTS,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val koreaColorStyle: Boolean = true,
     val favoriteSymbols: Set<String> = setOf("BTC", "ETH", "SOL", "XRP"),
@@ -68,6 +67,9 @@ data class DashboardUiState(
     val indicators: TechnicalIndicatorData = TechnicalIndicatorData(),
     /** 차트에 보이는 '추천 지표' 한 줄. 새 봉이 생기거나 과거를 더 불러올 때만 다시 채점한다. */
     val backtest: BacktestReport? = null,
+    /** 여러 시간봉의 지금 상태(지금 보는 시간봉은 화면에서 실시간 값으로 바꿔 보여 준다) */
+    val overview: Map<Timeframe, TimeframeStatus> = emptyMap(),
+    val alerts: List<PriceAlert> = emptyList(),
     val orderBook: OrderBookState = OrderBookState(),
     val recentTrades: List<TradeTick> = emptyList(),
     val usdKrwRate: Double = 0.0,
@@ -130,6 +132,8 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
     private var chartJob: Job? = null
     private var flushJob: Job? = null
     private var backtestJob: Job? = null
+    private var overviewJob: Job? = null
+    private var overviewLoadedAt = 0L
     @Volatile private var backtestKey: Triple<Int, Long, Timeframe>? = null
 
     @Volatile private var latestUpbitBtcKrw: Double = 0.0
@@ -149,8 +153,11 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
     /** 화면이 보이는 동안만 실시간 연결을 유지한다(백그라운드 배터리·데이터 절약). */
     private var pipelineActive = false
 
+    /** 저장된 설정을 다 읽었는지. 알림·위젯에서 종목을 열 때 이것을 기다려야 저장값이 덮어쓰지 않는다. */
+    private val ready: Job
+
     init {
-        viewModelScope.launch {
+        ready = viewModelScope.launch {
             val initial = prefs.settingsFlow.first()
             _uiState.update {
                 it.copy(
@@ -159,14 +166,7 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
                     themeMode = initial.themeMode,
                     koreaColorStyle = initial.koreaColorStyle,
                     chartMode = initial.chartMode,
-                    showMa = initial.showMa,
-                    showBollinger = initial.showBollinger,
-                    showVolume = initial.showVolume,
-                    showRsi = initial.showRsi,
-                    showMacd = initial.showMacd,
-                    showStochastic = initial.showStochastic,
-                    showSupportResistance = initial.showSupportResistance,
-                    showTrendlines = initial.showTrendlines,
+                    layers = initial.layers,
                     favoriteSymbols = initial.favoriteSymbols
                 )
             }
@@ -199,6 +199,8 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
                         pollingJob?.cancel()
                         flushJob?.cancel()
                         pipelineActive = false
+                        // 앱을 닫으면 위젯도 방금 본 거래소·즐겨찾기로 맞춘다
+                        launch(Dispatchers.IO) { runCatching { PriceWidget.refresh(getApplication()) } }
                     }
                 }
         }
@@ -207,20 +209,15 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
     private fun observeSettingsUpdates() {
         viewModelScope.launch {
             prefs.settingsFlow.collect { settings ->
+                PriceAlerts.syncSchedule(getApplication(), settings.alerts.isNotEmpty())
                 _uiState.update {
                     it.copy(
                         themeMode = settings.themeMode,
                         koreaColorStyle = settings.koreaColorStyle,
                         chartMode = settings.chartMode,
-                        showMa = settings.showMa,
-                        showBollinger = settings.showBollinger,
-                        showVolume = settings.showVolume,
-                        showRsi = settings.showRsi,
-                        showMacd = settings.showMacd,
-                        showStochastic = settings.showStochastic,
-                        showSupportResistance = settings.showSupportResistance,
-                        showTrendlines = settings.showTrendlines,
-                        favoriteSymbols = settings.favoriteSymbols
+                        layers = settings.layers,
+                        favoriteSymbols = settings.favoriteSymbols,
+                        alerts = settings.alerts
                     )
                 }
             }
@@ -247,6 +244,7 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
                 candles = emptyList(),
                 indicators = TechnicalIndicatorData(),
                 backtest = null,
+                overview = emptyMap(),
                 orderBook = OrderBookState(),
                 recentTrades = emptyList(),
                 isLoadingMarkets = true,
@@ -307,6 +305,7 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
                 candles = emptyList(),
                 indicators = TechnicalIndicatorData(),
                 backtest = null,
+                overview = emptyMap(),
                 orderBook = OrderBookState(),
                 recentTrades = emptyList(),
                 isLoadingChart = true,
@@ -317,6 +316,51 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
         val s = _uiState.value
         loadChartAndDepth(s.exchange, symbol, s.timeframe)
         connectWebSocket(s.exchange, symbol)
+    }
+
+    /** 알림·위젯에서 눌러 들어온 종목을 연다. */
+    fun openCoin(exchange: ExchangeSource, symbol: String) {
+        viewModelScope.launch {
+            ready.join()
+            selectExchange(exchange)
+            selectSymbol(symbol)
+        }
+    }
+
+    /** 넣었으면 null, 못 넣었으면 이유 */
+    suspend fun addPriceAlert(target: Double): String? {
+        val s = _uiState.value
+        val price = s.selectedTicker?.price?.takeIf { it > 0.0 } ?: return "아직 시세를 받지 못했어요"
+        if (target == price) return "지금 가격과 같아요"
+        val added = prefs.addAlert(
+            PriceAlert(s.exchange, s.selectedSymbol, target, above = target > price, checkedUntilMs = System.currentTimeMillis())
+        )
+        return if (added) null else "이미 있는 알림이거나 ${PriceAlert.MAX_ALERTS}개를 넘었어요"
+    }
+
+    fun removePriceAlert(alert: PriceAlert) {
+        viewModelScope.launch { prefs.removeAlert(alert) }
+    }
+
+    /**
+     * 여러 시간봉 상태를 받아 온다. 종목을 빠르게 넘길 때 요청이 쌓이지 않게 잠깐 기다렸다가 시작하고,
+     * 업비트는 초당 요청 제한이 있어 하나씩 차례로 받는다.
+     */
+    private fun loadOverview(exchange: ExchangeSource, symbol: String) {
+        overviewJob?.cancel()
+        overviewLoadedAt = System.currentTimeMillis()
+        overviewJob = viewModelScope.launch {
+            delay(600L)
+            val count = if (exchange == ExchangeSource.BINANCE) 300 else 200
+            for (tf in TimeframeOverview.TIMEFRAMES) {
+                val candles = runCatching { repository.fetchCandles(exchange, symbol, tf, count) }.getOrNull()
+                if (candles.isNullOrEmpty()) continue
+                val status = TimeframeOverview.statusOf(tf, indicatorsFor(candles))
+                _uiState.update {
+                    if (it.exchange == exchange && it.selectedSymbol == symbol) it.copy(overview = it.overview + (tf to status)) else it
+                }
+            }
+        }
     }
 
     fun selectTimeframe(timeframe: Timeframe) {
@@ -331,52 +375,10 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch { prefs.setChartMode(mode) }
     }
 
-    fun toggleMa() {
-        val next = !_uiState.value.showMa
-        _uiState.update { it.copy(showMa = next) }
-        viewModelScope.launch { prefs.setShowMa(next) }
-    }
-
-    fun toggleBollinger() {
-        val next = !_uiState.value.showBollinger
-        _uiState.update { it.copy(showBollinger = next) }
-        viewModelScope.launch { prefs.setShowBollinger(next) }
-    }
-
-    fun toggleVolume() {
-        val next = !_uiState.value.showVolume
-        _uiState.update { it.copy(showVolume = next) }
-        viewModelScope.launch { prefs.setShowVolume(next) }
-    }
-
-    fun toggleRsi() {
-        val next = !_uiState.value.showRsi
-        _uiState.update { it.copy(showRsi = next) }
-        viewModelScope.launch { prefs.setShowRsi(next) }
-    }
-
-    fun toggleMacd() {
-        val next = !_uiState.value.showMacd
-        _uiState.update { it.copy(showMacd = next) }
-        viewModelScope.launch { prefs.setShowMacd(next) }
-    }
-
-    fun toggleStochastic() {
-        val next = !_uiState.value.showStochastic
-        _uiState.update { it.copy(showStochastic = next) }
-        viewModelScope.launch { prefs.setShowStochastic(next) }
-    }
-
-    fun toggleSupportResistance() {
-        val next = !_uiState.value.showSupportResistance
-        _uiState.update { it.copy(showSupportResistance = next) }
-        viewModelScope.launch { prefs.setShowSupportResistance(next) }
-    }
-
-    fun toggleTrendlines() {
-        val next = !_uiState.value.showTrendlines
-        _uiState.update { it.copy(showTrendlines = next) }
-        viewModelScope.launch { prefs.setShowTrendlines(next) }
+    fun toggleLayer(layer: ChartLayer) {
+        val show = layer !in _uiState.value.layers
+        _uiState.update { it.copy(layers = if (show) it.layers + layer else it.layers - layer) }
+        viewModelScope.launch { prefs.setLayer(layer, show) }
     }
 
     fun setThemeMode(mode: ThemeMode) {
@@ -428,6 +430,7 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
         symbol: String,
         timeframe: Timeframe
     ) {
+        loadOverview(exchange, symbol)
         chartJob?.cancel()
         chartJob = viewModelScope.launch {
             fun stillCurrent(st: DashboardUiState) =
@@ -513,6 +516,7 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
         symbol: String,
         timeframe: Timeframe
     ) {
+        loadOverview(exchange, symbol)
         chartJob?.cancel()
         chartJob = viewModelScope.launch {
             val tickerDeferred = async { repository.fetchSingleTicker(exchange, symbol) }
@@ -740,6 +744,8 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
             if (exchange == ExchangeSource.UPBIT) latestUpbitBtcKrw = it.price else latestBinanceBtcUsdt = it.price
         }
 
+        checkLiveAlerts(exchange, tickers, trades, tradeSymbol)
+
         var candlesChanged: List<Candle>? = null
         _uiState.update { state ->
             candlesChanged = null
@@ -804,6 +810,28 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
         if (backtestKey?.first != changed.size) scheduleBacktest()
     }
 
+    /** 앱이 켜져 있는 동안은 실시간 체결로 바로 알린다. */
+    private fun checkLiveAlerts(
+        exchange: ExchangeSource,
+        tickers: List<CoinTicker>,
+        trades: List<TradeTick>,
+        tradeSymbol: String?
+    ) {
+        val alerts = _uiState.value.alerts
+        if (alerts.isEmpty()) return
+        for (alert in alerts) {
+            if (alert.exchange != exchange) continue
+            val prices = tickers.filter { it.symbol == alert.symbol }.map { it.price } +
+                if (tradeSymbol == alert.symbol) trades.filter { it.timestampMs >= alert.checkedUntilMs }.map { it.price } else emptyList()
+            if (prices.isEmpty() || !alert.isHit(prices.min(), prices.max())) continue
+            // 저장소에서 지워지기 전에 같은 알림이 또 걸리지 않게 화면 상태에서 먼저 뺀다
+            _uiState.update { st -> st.copy(alerts = st.alerts.filter { it.key != alert.key }) }
+            viewModelScope.launch {
+                if (prefs.removeAlert(alert)) PriceAlerts.notifyHit(getApplication(), alert, prices.last())
+            }
+        }
+    }
+
     private fun startAuxiliaryPolling() {
         pollingJob?.cancel()
         pollingJob = viewModelScope.launch {
@@ -812,6 +840,9 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
                 delay(4_000L)
                 tickCount++
                 val state = _uiState.value
+                if (System.currentTimeMillis() - overviewLoadedAt >= OVERVIEW_REFRESH_MS) {
+                    loadOverview(state.exchange, state.selectedSymbol)
+                }
                 if (state.connectionStatus != ConnectionStatus.CONNECTED) {
                     val tickers = runCatching { repository.fetchAllTickers(state.exchange) }.getOrNull()
                     if (!tickers.isNullOrEmpty()) {
@@ -877,6 +908,7 @@ class CoinChartViewModel(application: Application) : AndroidViewModel(applicatio
         chartJob?.cancel()
         flushJob?.cancel()
         backtestJob?.cancel()
+        overviewJob?.cancel()
     }
 }
 
@@ -919,4 +951,6 @@ internal fun mergeLivePrice(
 private const val MAX_CANDLES = 5000
 /** 실시간 이벤트를 모아 화면에 반영하는 주기. 초당 4번이면 눈으로는 즉시 반영과 구분되지 않는다. */
 private const val FLUSH_MS = 250L
+/** 여러 시간봉 상태를 다시 받는 주기 */
+private const val OVERVIEW_REFRESH_MS = 5 * 60_000L
 private const val NETWORK_ERROR = "네트워크 연결을 확인하고 다시 시도해주세요."

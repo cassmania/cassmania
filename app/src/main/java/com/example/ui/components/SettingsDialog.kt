@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.example.R
+import com.example.data.model.ChartLayer
 import com.example.data.model.ExchangeSource
 import com.example.data.model.ThemeMode
 import com.example.ui.theme.LocalMacPalette
@@ -43,25 +44,11 @@ import com.example.ui.theme.LocalMacPalette
 fun MacPreferencesDialog(
     themeMode: ThemeMode,
     koreaColorStyle: Boolean,
-    showMa: Boolean,
-    showBollinger: Boolean,
-    showVolume: Boolean,
-    showRsi: Boolean,
-    showMacd: Boolean,
-    showStochastic: Boolean,
-    showSupportResistance: Boolean,
-    showTrendlines: Boolean,
+    layers: Set<ChartLayer>,
     exchange: ExchangeSource,
     onSelectTheme: (ThemeMode) -> Unit,
     onSetKoreaColor: (Boolean) -> Unit,
-    onToggleMa: () -> Unit,
-    onToggleBollinger: () -> Unit,
-    onToggleVolume: () -> Unit,
-    onToggleRsi: () -> Unit,
-    onToggleMacd: () -> Unit,
-    onToggleStochastic: () -> Unit,
-    onToggleSupportResistance: () -> Unit,
-    onToggleTrendlines: () -> Unit,
+    onToggleLayer: (ChartLayer) -> Unit,
     onDismiss: () -> Unit
 ) {
     val palette = LocalMacPalette.current
@@ -168,21 +155,10 @@ fun MacPreferencesDialog(
                     .border(1.dp, palette.border, RoundedCornerShape(12.dp))
                     .padding(horizontal = 12.dp, vertical = 4.dp)
             ) {
-                IndicatorToggleRow("지지선 / 저항선 (S·R)", showSupportResistance, onToggleSupportResistance)
-                HorizontalHairline(palette.divider)
-                IndicatorToggleRow("자동 추세선 (상승·하락)", showTrendlines, onToggleTrendlines)
-                HorizontalHairline(palette.divider)
-                IndicatorToggleRow("이동평균선 (MA 7 / 25 / 99)", showMa, onToggleMa)
-                HorizontalHairline(palette.divider)
-                IndicatorToggleRow("볼린저 밴드 (BB 20, 2)", showBollinger, onToggleBollinger)
-                HorizontalHairline(palette.divider)
-                IndicatorToggleRow("거래량 히스토그램", showVolume, onToggleVolume)
-                HorizontalHairline(palette.divider)
-                IndicatorToggleRow("RSI (14) 오실레이터", showRsi, onToggleRsi)
-                HorizontalHairline(palette.divider)
-                IndicatorToggleRow("MACD (12, 26, 9)", showMacd, onToggleMacd)
-                HorizontalHairline(palette.divider)
-                IndicatorToggleRow("스토캐스틱 (14, 3, 3)", showStochastic, onToggleStochastic)
+                ChartLayer.entries.forEachIndexed { i, layer ->
+                    if (i > 0) HorizontalHairline(palette.divider)
+                    IndicatorToggleRow(layer.settingLabel, layer in layers) { onToggleLayer(layer) }
+                }
             }
 
             Column(

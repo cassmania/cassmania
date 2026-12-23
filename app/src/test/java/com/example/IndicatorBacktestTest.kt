@@ -25,7 +25,7 @@ class IndicatorBacktestTest {
     fun scoresEveryRuleWithoutOverlap() {
         val c = candles(600)
         val report = IndicatorBacktest.run(c, TechnicalIndicators.calculateAll(c), horizon = 10)
-        assertEquals(8, report.results.size)
+        assertEquals(11, report.results.size)
         report.results.forEach { r ->
             assertTrue(r.hits <= r.samples)
             // 겹치지 않게 세므로 표본은 (봉 수 / horizon) 을 넘을 수 없다

@@ -59,6 +59,34 @@ enum class ChartMode {
     LINE
 }
 
+/**
+ * 차트에 겹치거나 아래에 붙이는 지표 하나. 켜고 끄는 버튼·설정·저장이 모두 이 목록을 따라간다
+ * (지표를 더할 때 여기 한 줄과 그리는 코드만 더하면 된다).
+ */
+enum class ChartLayer(
+    val prefKey: String,
+    val chipLabel: String,
+    val settingLabel: String,
+    val defaultOn: Boolean
+) {
+    SUPPORT_RESISTANCE("show_support_resistance", "지지·저항", "지지선 / 저항선 (S·R)", true),
+    TRENDLINES("show_trendlines", "추세선", "자동 추세선 (상승·하락)", true),
+    MA("show_ma", "MA 7·25·99", "이동평균선 (MA 7 / 25 / 99)", true),
+    SUPERTREND("show_supertrend", "슈퍼트렌드", "슈퍼트렌드 (10, 3)", false),
+    BOLLINGER("show_bollinger", "볼린저밴드", "볼린저 밴드 (BB 20, 2)", false),
+    VOLUME("show_volume", "거래량", "거래량 히스토그램", true),
+    RSI("show_rsi", "RSI(14)", "RSI (14) 오실레이터", true),
+    MACD("show_macd", "MACD", "MACD (12, 26, 9)", true),
+    STOCHASTIC("show_stochastic", "스토캐스틱", "스토캐스틱 (14, 3, 3)", false),
+    CCI("show_cci", "CCI(20)", "CCI (20)", false),
+    ADX("show_adx", "ADX(14)", "ADX · DI (14) 추세 강도", false);
+
+    companion object {
+        val DEFAULTS: Set<ChartLayer> = entries.filter { it.defaultOn }.toSet()
+        val OSCILLATORS: Set<ChartLayer> = setOf(RSI, MACD, STOCHASTIC, CCI, ADX)
+    }
+}
+
 enum class ConnectionStatus {
     CONNECTING,
     CONNECTED,

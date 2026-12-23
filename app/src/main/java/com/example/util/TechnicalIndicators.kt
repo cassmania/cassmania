@@ -10,15 +10,29 @@ data class BollingerPoint(
     val lower: Double
 )
 
+/** signal·histogram 은 MACD 선보다 8봉 늦게 시작하므로 그 앞에서는 null */
 data class MacdPoint(
     val macd: Double,
-    val signal: Double,
-    val histogram: Double
+    val signal: Double?,
+    val histogram: Double?
 )
 
 data class StochasticPoint(
     val k: Double,
     val d: Double
+)
+
+/** up = 상승 추세(선이 봉 아래), false = 하락 추세(선이 봉 위) */
+data class SupertrendPoint(
+    val value: Double,
+    val up: Boolean
+)
+
+/** adx 는 DI 보다 13봉 늦게 시작하므로 그 앞에서는 null */
+data class AdxPoint(
+    val plusDi: Double,
+    val minusDi: Double,
+    val adx: Double?
 )
 
 data class SupportResistanceLevel(
@@ -63,6 +77,9 @@ data class TechnicalIndicatorData(
     val rsi14: List<Double?> = emptyList(),
     val macd: List<MacdPoint?> = emptyList(),
     val stochastic: List<StochasticPoint?> = emptyList(),
+    val supertrend: List<SupertrendPoint?> = emptyList(),
+    val cci20: List<Double?> = emptyList(),
+    val adx14: List<AdxPoint?> = emptyList(),
     val priceStructure: PriceStructureData = PriceStructureData(),
     val summarySignal: IndicatorSignal = IndicatorSignal.NEUTRAL
 )
@@ -99,6 +116,9 @@ object TechnicalIndicators {
             rsi14 = rsi,
             macd = macd,
             stochastic = stoch,
+            supertrend = supertrend(candles),
+            cci20 = cci(candles),
+            adx14 = adx(candles),
             priceStructure = structure,
             summarySignal = signal
         )
@@ -293,9 +313,7 @@ object TechnicalIndicators {
             score += if (lastMa7 > lastMa25) 1 else -1
             score += if (lastClose > lastMa7) 1 else -1
         }
-        if (lastMacd != null) {
-            score += if (lastMacd.histogram >= 0.0) 1 else -1
-        }
+        lastMacd?.histogram?.let { score += if (it >= 0.0) 1 else -1 }
         if (lastRsi != null) {
             if (lastRsi > 55.0) score += 1 else if (lastRsi < 45.0) score -= 1
         }
@@ -407,7 +425,7 @@ object TechnicalIndicators {
         slowPeriod: Int = 26,
         signalPeriod: Int = 9
     ): List<MacdPoint?> {
-        if (values.size < slowPeriod + signalPeriod) return List(values.size) { null }
+        if (values.size < slowPeriod) return List(values.size) { null }
         val fastEma = ema(values, fastPeriod)
         val slowEma = ema(values, slowPeriod)
 
@@ -425,13 +443,12 @@ object TechnicalIndicators {
         val signalSeries = ema(macdSeries, signalPeriod)
         val result = MutableList<MacdPoint?>(values.size) { null }
         for (j in macdSeries.indices) {
-            val sig = signalSeries[j] ?: continue
+            val sig = signalSeries[j]
             val m = macdSeries[j]
-            val idx = macdIndices[j]
-            result[idx] = MacdPoint(
+            result[macdIndices[j]] = MacdPoint(
                 macd = m,
                 signal = sig,
-                histogram = m - sig
+                histogram = sig?.let { m - it }
             )
         }
         return result
@@ -471,6 +488,104 @@ object TechnicalIndicators {
             for (j in (i - dPeriod + 1)..i) sum += smoothedK[j]
             result[i] = StochasticPoint(k = smoothedK[i], d = sum / dPeriod)
         }
+        return result
+    }
+
+    /** 실제 변동폭(TR). 첫 봉은 전날 종가가 없으므로 고가-저가(트레이딩뷰 ta.tr(true) 와 같다). */
+    private fun trueRange(candles: List<Candle>): DoubleArray = DoubleArray(candles.size) { i ->
+        val c = candles[i]
+        if (i == 0) c.high - c.low
+        else {
+            val pc = candles[i - 1].close
+            maxOf(c.high - c.low, abs(c.high - pc), abs(c.low - pc))
+        }
+    }
+
+    /** 와일더 이동평균(ta.rma). from 부터 period 개의 단순평균으로 시작하고, 그 앞은 NaN. */
+    private fun rma(values: DoubleArray, period: Int, from: Int): DoubleArray {
+        val out = DoubleArray(values.size) { Double.NaN }
+        val seed = from + period - 1
+        if (seed >= values.size) return out
+        var prev = 0.0
+        for (i in from..seed) prev += values[i]
+        prev /= period
+        out[seed] = prev
+        for (i in seed + 1 until values.size) {
+            prev = (prev * (period - 1) + values[i]) / period
+            out[i] = prev
+        }
+        return out
+    }
+
+    /** CCI: (전형가 - 평균) / (0.015 × 평균편차). 가격이 전혀 안 움직이면 TA-Lib 과 같이 0. */
+    fun cci(candles: List<Candle>, period: Int = 20): List<Double?> {
+        val tp = DoubleArray(candles.size) { val c = candles[it]; (c.high + c.low + c.close) / 3.0 }
+        return List(tp.size) { i ->
+            if (i < period - 1) return@List null
+            var mean = 0.0
+            for (j in (i - period + 1)..i) mean += tp[j]
+            mean /= period
+            var dev = 0.0
+            for (j in (i - period + 1)..i) dev += abs(tp[j] - mean)
+            dev /= period
+            if (dev == 0.0) 0.0 else (tp[i] - mean) / (0.015 * dev)
+        }
+    }
+
+    /**
+     * 슈퍼트렌드. 트레이딩뷰 ta.supertrend(3, 10) 공식 그대로:
+     * 밴드는 직전 종가가 넘지 않는 한 유리한 쪽으로만 움직이고, 종가가 반대쪽 밴드를 넘으면 방향이 바뀐다.
+     */
+    fun supertrend(candles: List<Candle>, period: Int = 10, multiplier: Double = 3.0): List<SupertrendPoint?> {
+        val n = candles.size
+        val result = MutableList<SupertrendPoint?>(n) { null }
+        val atr = rma(trueRange(candles), period, 0)
+        var upper = 0.0
+        var lower = 0.0
+        var up = false
+        for (i in (period - 1) until n) {
+            val c = candles[i]
+            val mid = (c.high + c.low) / 2.0
+            var u = mid + multiplier * atr[i]
+            var l = mid - multiplier * atr[i]
+            if (i >= period) {
+                val prevClose = candles[i - 1].close
+                if (!(l > lower || prevClose < lower)) l = lower
+                if (!(u < upper || prevClose > upper)) u = upper
+                up = if (up) c.close >= l else c.close > u
+            }
+            upper = u
+            lower = l
+            result[i] = SupertrendPoint(value = if (up) l else u, up = up)
+        }
+        return result
+    }
+
+    /** ADX·DI. 트레이딩뷰 ta.dmi(14, 14) 정의(와일더 평활). */
+    fun adx(candles: List<Candle>, period: Int = 14): List<AdxPoint?> {
+        val n = candles.size
+        val result = MutableList<AdxPoint?>(n) { null }
+        if (n <= period) return result
+        val plusDm = DoubleArray(n)
+        val minusDm = DoubleArray(n)
+        for (i in 1 until n) {
+            val upMove = candles[i].high - candles[i - 1].high
+            val downMove = candles[i - 1].low - candles[i].low
+            if (upMove > downMove && upMove > 0.0) plusDm[i] = upMove
+            if (downMove > upMove && downMove > 0.0) minusDm[i] = downMove
+        }
+        val tr = rma(trueRange(candles), period, 1)
+        val plus = rma(plusDm, period, 1)
+        val minus = rma(minusDm, period, 1)
+        val dx = DoubleArray(n)
+        for (i in period until n) {
+            val p = if (tr[i] > 0.0) 100.0 * plus[i] / tr[i] else 0.0
+            val m = if (tr[i] > 0.0) 100.0 * minus[i] / tr[i] else 0.0
+            dx[i] = if (p + m > 0.0) 100.0 * abs(p - m) / (p + m) else 0.0
+            result[i] = AdxPoint(plusDi = p, minusDi = m, adx = null)
+        }
+        val adx = rma(dx, period, period)
+        for (i in (2 * period - 1) until n) result[i] = result[i]!!.copy(adx = adx[i])
         return result
     }
 }

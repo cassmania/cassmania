@@ -18,7 +18,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -29,9 +31,12 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.ChartLayer
 import com.example.ui.theme.LocalMacPalette
 import com.example.ui.theme.NumericPriceStyle
 import com.example.util.MacdPoint
@@ -201,18 +206,7 @@ fun RsiSubChart(
                 }
             }
 
-            Column(
-                modifier = Modifier
-                    .width(68.dp)
-                    .fillMaxHeight()
-                    .padding(start = 6.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
-                horizontalAlignment = Alignment.End
-            ) {
-                Text("70", style = NumericPriceStyle.copy(fontSize = 10.sp), color = palette.textTertiary)
-                Text("50", style = NumericPriceStyle.copy(fontSize = 10.sp), color = palette.textTertiary)
-                Text("30", style = NumericPriceStyle.copy(fontSize = 10.sp), color = palette.textTertiary)
-            }
+            GuideAxis("70" to -0.455f, "50" to 0f, "30" to 0.455f)
         }
     }
 }
@@ -228,7 +222,7 @@ fun MacdSubChart(
     val activePoint = if (activeIdx in visibleMacd.indices) visibleMacd[activeIdx] else null
 
     val maxAbs = visibleMacd.filterNotNull().maxOfOrNull { p ->
-        maxOf(abs(p.macd), abs(p.signal), abs(p.histogram))
+        maxOf(abs(p.macd), abs(p.signal ?: 0.0), abs(p.histogram ?: 0.0))
     }?.coerceAtLeast(1e-8) ?: 1.0
 
     Column(
@@ -259,17 +253,20 @@ fun MacdSubChart(
                     style = NumericPriceStyle.copy(fontSize = 10.sp),
                     color = palette.accent
                 )
-                Text(
-                    text = "DEA ${formatMacdVal(activePoint.signal)}",
-                    style = NumericPriceStyle.copy(fontSize = 10.sp),
-                    color = palette.ma7Color
-                )
-                val histColor = if (activePoint.histogram >= 0) palette.bullColor else palette.bearColor
-                Text(
-                    text = "HIST ${formatMacdVal(activePoint.histogram)}",
-                    style = NumericPriceStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
-                    color = histColor
-                )
+                activePoint.signal?.let {
+                    Text(
+                        text = "DEA ${formatMacdVal(it)}",
+                        style = NumericPriceStyle.copy(fontSize = 10.sp),
+                        color = palette.ma7Color
+                    )
+                }
+                activePoint.histogram?.let {
+                    Text(
+                        text = "HIST ${formatMacdVal(it)}",
+                        style = NumericPriceStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                        color = if (it >= 0) palette.bullColor else palette.bearColor
+                    )
+                }
             }
         }
 
@@ -306,12 +303,13 @@ fun MacdSubChart(
                 // Histogram bars
                 val barW = (slotW * 0.58f).coerceAtLeast(1.5.dp.toPx())
                 visibleMacd.forEachIndexed { idx, p ->
-                    if (p != null) {
+                    val hist = p?.histogram
+                    if (hist != null) {
                         val x = idx * slotW + (slotW - barW) / 2f
-                        val yVal = valToY(p.histogram)
+                        val yVal = valToY(hist)
                         val top = minOf(midY, yVal)
                         val barH = abs(yVal - midY).coerceAtLeast(1.dp.toPx())
-                        val barColor = if (p.histogram >= 0) palette.bullColor else palette.bearColor
+                        val barColor = if (hist >= 0) palette.bullColor else palette.bearColor
                         drawRect(
                             color = barColor.copy(alpha = 0.55f),
                             topLeft = Offset(x, top),
@@ -324,18 +322,17 @@ fun MacdSubChart(
                 val macdPath = Path()
                 val sigPath = Path()
                 var started = false
+                var sigStarted = false
                 visibleMacd.forEachIndexed { idx, p ->
                     if (p != null) {
                         val x = idx * slotW + slotW / 2f
                         val yM = valToY(p.macd)
-                        val yS = valToY(p.signal)
-                        if (!started) {
-                            macdPath.moveTo(x, yM)
-                            sigPath.moveTo(x, yS)
-                            started = true
-                        } else {
-                            macdPath.lineTo(x, yM)
-                            sigPath.lineTo(x, yS)
+                        if (started) macdPath.lineTo(x, yM) else macdPath.moveTo(x, yM)
+                        started = true
+                        p.signal?.let { sig ->
+                            val yS = valToY(sig)
+                            if (sigStarted) sigPath.lineTo(x, yS) else sigPath.moveTo(x, yS)
+                            sigStarted = true
                         }
                     }
                 }
@@ -491,18 +488,138 @@ fun StochasticSubChart(
                 }
             }
 
-            Column(
-                modifier = Modifier
-                    .width(68.dp)
-                    .fillMaxHeight()
-                    .padding(start = 6.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
-                horizontalAlignment = Alignment.End
-            ) {
-                Text("80", style = NumericPriceStyle.copy(fontSize = 10.sp), color = palette.textTertiary)
-                Text("50", style = NumericPriceStyle.copy(fontSize = 10.sp), color = palette.textTertiary)
-                Text("20", style = NumericPriceStyle.copy(fontSize = 10.sp), color = palette.textTertiary)
+            GuideAxis("80" to -0.68f, "50" to 0f, "20" to 0.68f)
+        }
+    }
+}
+
+/** 켜 둔 보조 차트를 순서대로 쌓는다(대시보드·전체화면 공용). */
+@Composable
+internal fun OscillatorStack(
+    layers: Set<ChartLayer>,
+    vis: VisibleIndicators,
+    selectedVisibleIndex: Int?
+) {
+    val palette = LocalMacPalette.current
+    if (ChartLayer.RSI in layers) RsiSubChart(vis.rsi, selectedVisibleIndex)
+    if (ChartLayer.MACD in layers) MacdSubChart(vis.macd, selectedVisibleIndex)
+    if (ChartLayer.STOCHASTIC in layers) StochasticSubChart(vis.stoch, selectedVisibleIndex)
+    if (ChartLayer.CCI in layers) {
+        val bound = remember(vis) { vis.cci.maxOfOrNull { abs(it ?: 0.0) }?.coerceAtLeast(200.0) ?: 200.0 }
+        LineSubChart(
+            title = "CCI (20)",
+            lines = listOf(SubChartLine("", palette.amber, vis.cci)),
+            min = -bound,
+            max = bound,
+            guides = listOf(100.0 to palette.bearColor, -100.0 to palette.bullColor, 0.0 to palette.textTertiary),
+            selectedVisibleIndex = selectedVisibleIndex
+        )
+    }
+    if (ChartLayer.ADX in layers) {
+        val lines = remember(vis, palette) {
+            listOf(
+                SubChartLine("ADX", palette.ma25Color, vis.adx.map { it?.adx }),
+                SubChartLine("+DI", palette.bullColor, vis.adx.map { it?.plusDi }),
+                SubChartLine("-DI", palette.bearColor, vis.adx.map { it?.minusDi })
+            )
+        }
+        val top = remember(lines) { lines.maxOf { l -> l.values.maxOfOrNull { it ?: 0.0 } ?: 0.0 }.coerceAtLeast(50.0) }
+        LineSubChart(
+            title = "ADX (14)",
+            lines = lines,
+            min = 0.0,
+            max = top,
+            guides = listOf(25.0 to palette.textTertiary),
+            selectedVisibleIndex = selectedVisibleIndex
+        )
+    }
+}
+
+internal class SubChartLine(val label: String, val color: Color, val values: List<Double?>)
+
+/** 선 몇 개와 기준선만 있는 보조 차트. x 축 간격은 메인 차트와 같다. */
+@Composable
+private fun LineSubChart(
+    title: String,
+    lines: List<SubChartLine>,
+    min: Double,
+    max: Double,
+    guides: List<Pair<Double, Color>>,
+    selectedVisibleIndex: Int?
+) {
+    val palette = LocalMacPalette.current
+    val textMeasurer = rememberTextMeasurer()
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(palette.divider))
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(text = title, style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
+            lines.forEach { line ->
+                val v = if (selectedVisibleIndex != null) line.values.getOrNull(selectedVisibleIndex) else line.values.lastOrNull()
+                if (v != null) {
+                    Text(
+                        text = "${line.label} ${String.format(Locale.US, "%.1f", v)}".trim(),
+                        style = NumericPriceStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                        color = line.color
+                    )
+                }
             }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Canvas(modifier = Modifier.fillMaxWidth().height(72.dp)) {
+            val axisW = 68.dp.toPx()
+            val w = size.width - axisW
+            val pad = 4.dp.toPx()
+            val slotW = w / lines.first().values.size.coerceAtLeast(1)
+            fun toY(v: Double): Float =
+                size.height - pad - ((v - min) / (max - min)).toFloat().coerceIn(0f, 1f) * (size.height - pad * 2)
+
+            val dash = PathEffect.dashPathEffect(floatArrayOf(5f, 5f), 0f)
+            var labelBottom = Float.NEGATIVE_INFINITY
+            var labelTop = Float.POSITIVE_INFINITY
+            guides.forEach { (level, color) ->
+                val y = toY(level)
+                drawLine(color.copy(alpha = 0.45f), Offset(0f, y), Offset(w, y), 0.9.dp.toPx(), pathEffect = dash)
+                val label = textMeasurer.measure("%.0f".format(level), NumericPriceStyle.copy(fontSize = 10.sp, color = palette.textTertiary))
+                val top = (y - label.size.height / 2f).coerceIn(0f, size.height - label.size.height)
+                // 축 범위가 넓어 기준선이 붙으면 겹치는 숫자는 생략한다(중요한 기준부터 적는다)
+                if (top >= labelBottom || top + label.size.height <= labelTop) {
+                    drawText(label, topLeft = Offset(size.width - label.size.width, top))
+                    labelBottom = maxOf(labelBottom, top + label.size.height)
+                    labelTop = minOf(labelTop, top)
+                }
+            }
+            lines.forEach { line ->
+                val path = Path()
+                var started = false
+                line.values.forEachIndexed { idx, v ->
+                    if (v != null) {
+                        val x = idx * slotW + slotW / 2f
+                        if (started) path.lineTo(x, toY(v)) else path.moveTo(x, toY(v))
+                        started = true
+                    }
+                }
+                drawPath(path, line.color, style = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
+            if (selectedVisibleIndex != null) {
+                val cx = selectedVisibleIndex * slotW + slotW / 2f
+                drawLine(palette.textSecondary.copy(alpha = 0.6f), Offset(cx, 0f), Offset(cx, size.height), 1.dp.toPx())
+            }
+        }
+    }
+}
+
+/** 오른쪽 축 숫자를 실제 기준선 높이에 맞춰 놓는다(-1 = 맨 위, 1 = 맨 아래). */
+@Composable
+private fun GuideAxis(vararg marks: Pair<String, Float>) {
+    Box(modifier = Modifier.width(68.dp).fillMaxHeight()) {
+        marks.forEach { (text, bias) ->
+            Text(
+                text = text,
+                style = NumericPriceStyle.copy(fontSize = 10.sp),
+                color = LocalMacPalette.current.textTertiary,
+                modifier = Modifier.align(BiasAlignment(1f, bias))
+            )
         }
     }
 }

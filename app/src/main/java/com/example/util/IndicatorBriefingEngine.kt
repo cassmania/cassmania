@@ -322,28 +322,29 @@ object IndicatorBriefingEngine {
 
         // 6. MACD (12, 26, 9)
         val macdPoint = indicators.macd.lastOrNull()
-        val prevMacdPoint = indicators.macd.dropLast(1).lastOrNull()
+        val hist = macdPoint?.histogram
+        val prevHist = indicators.macd.getOrNull(indicators.macd.size - 2)?.histogram
         val (macdBadge, macdSentiment, macdInterp) = when {
-            macdPoint == null -> Triple("계산 중", BriefingSentiment.NEUTRAL, "MACD(12,26,9)는 최소 35개 이상의 캔들이 필요합니다.")
-            prevMacdPoint != null && prevMacdPoint.histogram <= 0.0 && macdPoint.histogram > 0.0 -> Triple(
+            hist == null -> Triple("계산 중", BriefingSentiment.NEUTRAL, "MACD(12,26,9)는 최소 35개 이상의 캔들이 필요합니다.")
+            prevHist != null && prevHist <= 0.0 && hist > 0.0 -> Triple(
                 "골든크로스 발생",
                 BriefingSentiment.BULLISH,
                 "MACD선(DIF)이 시그널선(DEA)을 상향 돌파하며 히스토그램이 양전환했습니다. 상승 추세 전환의 대표 신호입니다."
             )
-            prevMacdPoint != null && prevMacdPoint.histogram >= 0.0 && macdPoint.histogram < 0.0 -> Triple(
+            prevHist != null && prevHist >= 0.0 && hist < 0.0 -> Triple(
                 "데드크로스 발생",
                 BriefingSentiment.BEARISH,
                 "MACD선(DIF)이 시그널선(DEA) 아래로 하향 돌파하며 히스토그램이 음전환했습니다. 단기 하락 압력 확대 신호입니다."
             )
-            macdPoint.histogram >= 0.0 -> Triple(
+            hist >= 0.0 -> Triple(
                 "상승 모멘텀 확장",
                 BriefingSentiment.BULLISH,
-                "히스토그램이 양수(${formatSignedShort(macdPoint.histogram)})를 유지해 단기 지수이평이 장기 지수이평보다 강한 상승 탄력을 보이고 있습니다."
+                "히스토그램이 양수(${formatSignedShort(hist)})를 유지해 단기 지수이평이 장기 지수이평보다 강한 상승 탄력을 보이고 있습니다."
             )
             else -> Triple(
                 "하락 모멘텀 지속",
                 BriefingSentiment.BEARISH,
-                "히스토그램이 음수(${formatSignedShort(macdPoint.histogram)}) 구간에 있어 매도 모멘텀이 우세합니다."
+                "히스토그램이 음수(${formatSignedShort(hist)}) 구간에 있어 매도 모멘텀이 우세합니다."
             )
         }
         items += IndicatorBriefingItem(
@@ -351,8 +352,12 @@ object IndicatorBriefingEngine {
             title = "MACD (12, 26, 9)",
             badgeLabel = macdBadge,
             sentiment = macdSentiment,
-            liveValueText = macdPoint?.let {
-                "DIF ${formatSignedShort(it.macd)} · DEA ${formatSignedShort(it.signal)} · HIST ${formatSignedShort(it.histogram)}"
+            liveValueText = macdPoint?.let { m ->
+                listOfNotNull(
+                    "DIF ${formatSignedShort(m.macd)}",
+                    m.signal?.let { "DEA ${formatSignedShort(it)}" },
+                    m.histogram?.let { "HIST ${formatSignedShort(it)}" }
+                ).joinToString(" · ")
             } ?: "계산 중",
             interpretationText = macdInterp,
             meaningGuideText = "MACD는 12기간 EMA와 26기간 EMA의 차이(DIF)를 9기간 시그널선(DEA)과 비교해 추세 방향과 힘의 변화를 측정합니다. 히스토그램이 0선 위로 커질수록 상승 힘이 강해짐을 뜻합니다."
@@ -398,19 +403,105 @@ object IndicatorBriefingEngine {
             gaugeLabelRight = "(과열 ≥80) 100"
         )
 
-        // 8. Volume & Kimchi Premium
-        val recentVol = candles.lastOrNull()?.volume ?: 0.0
-        val avgVol = if (candles.size >= 20) candles.takeLast(20).map { it.volume }.average() else candles.map { it.volume }.average().takeIf { !it.isNaN() } ?: 0.0
+        // 8. 슈퍼트렌드 (10, 3)
+        val st = indicators.supertrend.lastOrNull()
+        // 지금 방향이 몇 봉째인지(진행 중인 봉 포함)
+        val stAge = if (st == null) 0 else indicators.supertrend.asReversed().takeWhile { it?.up == st.up }.size
+        val stDist = if (st != null && st.value > 0.0 && currentPrice > 0.0) abs(currentPrice - st.value) / currentPrice * 100.0 else 0.0
+        items += IndicatorBriefingItem(
+            id = "supertrend",
+            title = "슈퍼트렌드 (10, 3)",
+            badgeLabel = when { st == null -> "계산 중"; st.up -> "상승 추세"; else -> "하락 추세" },
+            sentiment = when { st == null -> BriefingSentiment.NEUTRAL; st.up -> BriefingSentiment.BULLISH; else -> BriefingSentiment.BEARISH },
+            liveValueText = st?.let { "기준선 ${FormatUtils.formatPrice(it.value, exchange)} · ${stAge}봉째 유지" } ?: "계산 중",
+            interpretationText = when {
+                st == null -> "슈퍼트렌드 계산을 위해 최소 10개 이상의 캔들이 필요합니다."
+                st.up -> "현재가가 기준선보다 ${String.format(Locale.US, "%.2f%%", stDist)} 위에 있습니다. 종가가 기준선 아래로 내려가면 하락 추세로 바뀝니다."
+                else -> "현재가가 기준선보다 ${String.format(Locale.US, "%.2f%%", stDist)} 아래에 있습니다. 종가가 기준선 위로 올라서면 상승 추세로 바뀝니다."
+            },
+            meaningGuideText = "슈퍼트렌드는 최근 변동폭(ATR 10)의 3배만큼 떨어진 곳에 그은 추세 기준선입니다. 추세가 이어질 때는 잘 따라가지만, 옆으로 기는 장에서는 방향이 자주 바뀌어 신호가 틀리기 쉽습니다."
+        )
+
+        // 9. ADX · DI (14)
+        val adxPoint = indicators.adx14.lastOrNull()
+        val adxVal = adxPoint?.adx
+        val plusWins = adxPoint != null && adxPoint.plusDi >= adxPoint.minusDi
+        items += IndicatorBriefingItem(
+            id = "adx",
+            title = "ADX · DI (14) 추세 강도",
+            badgeLabel = when {
+                adxVal == null -> "계산 중"
+                adxVal < 20.0 -> "추세 약함"
+                plusWins -> if (adxVal >= 40.0) "강한 상승 추세" else "상승 추세"
+                else -> if (adxVal >= 40.0) "강한 하락 추세" else "하락 추세"
+            },
+            sentiment = when {
+                adxVal == null || adxVal < 20.0 -> BriefingSentiment.NEUTRAL
+                plusWins -> BriefingSentiment.BULLISH
+                else -> BriefingSentiment.BEARISH
+            },
+            liveValueText = if (adxPoint != null && adxVal != null) {
+                String.format(Locale.US, "ADX %.1f · +DI %.1f · -DI %.1f", adxVal, adxPoint.plusDi, adxPoint.minusDi)
+            } else "계산 중",
+            interpretationText = when {
+                adxVal == null -> "ADX(14)는 최소 28개 이상의 캔들이 필요합니다."
+                adxVal < 20.0 -> "ADX가 20 아래라 뚜렷한 추세가 없습니다. 이런 장에서는 이동평균 교차 같은 추세 신호가 자주 틀립니다."
+                else -> "ADX ${String.format(Locale.US, "%.1f", adxVal)}로 추세가 있고, ${if (plusWins) "+DI가 -DI보다 높아 상승" else "-DI가 +DI보다 높아 하락"} 쪽 힘이 더 큽니다."
+            },
+            meaningGuideText = "ADX는 방향과 상관없이 추세의 세기만 잽니다. 20 아래는 추세 없음, 25 위는 추세 있음으로 보고, 방향은 +DI(상승 힘)와 -DI(하락 힘) 중 큰 쪽으로 봅니다.",
+            gaugeRatio = adxVal?.let { (it / 60.0).toFloat().coerceIn(0f, 1f) },
+            gaugeLabelLeft = "0 (추세 없음)",
+            gaugeLabelRight = "(강한 추세) 60"
+        )
+
+        // 10. CCI (20)
+        val cciVal = indicators.cci20.lastOrNull()
+        val cciText = cciVal?.let { String.format(Locale.US, "%.0f", it) }
+        items += IndicatorBriefingItem(
+            id = "cci",
+            title = "CCI (20)",
+            badgeLabel = when {
+                cciVal == null -> "계산 중"
+                cciVal >= 100.0 -> "과열권 (≥100)"
+                cciVal <= -100.0 -> "침체권 (≤-100)"
+                else -> "보통 범위"
+            },
+            sentiment = when {
+                cciVal == null -> BriefingSentiment.NEUTRAL
+                cciVal >= 100.0 -> BriefingSentiment.BEARISH
+                cciVal <= -100.0 -> BriefingSentiment.BULLISH
+                else -> BriefingSentiment.NEUTRAL
+            },
+            liveValueText = cciText?.let { "현재 CCI $it" } ?: "계산 중",
+            interpretationText = when {
+                cciVal == null -> "CCI 계산을 위해 최소 20개 이상의 캔들이 필요합니다."
+                cciVal >= 100.0 -> "가격이 최근 20봉 평균보다 평소보다 많이 위에 있습니다($cciText). 되돌림이 나오기 쉽지만, 강한 상승장에서는 오래 머물기도 합니다."
+                cciVal <= -100.0 -> "가격이 최근 20봉 평균보다 평소보다 많이 아래에 있습니다($cciText). 반등이 나오기 쉽지만, 강한 하락장에서는 오래 머물기도 합니다."
+                else -> "최근 20봉 평균에서 평소 벗어나는 정도 안에 있습니다($cciText)."
+            },
+            meaningGuideText = "CCI는 지금 가격이 최근 20봉 평균에서 얼마나 벗어났는지를 평소 벗어나는 폭과 비교한 값입니다. 보통 -100~+100 사이에 있고, 그 밖이면 평소와 다른 움직임입니다.",
+            gaugeRatio = cciVal?.let { ((it + 200.0) / 400.0).toFloat().coerceIn(0f, 1f) },
+            gaugeLabelLeft = "-200",
+            gaugeLabelRight = "+200"
+        )
+
+        // 11. Volume & Kimchi Premium
+        // 진행 중인 봉은 거래량이 덜 찼으므로 마감된 마지막 봉을 그 앞 20봉과 견준다
+        // (예전에는 새 봉이 열린 직후 늘 '평균의 0.1배'처럼 나왔다)
+        val closed = candles.dropLast(1)
+        val volBar = closed.lastOrNull()
+        val recentVol = volBar?.volume ?: 0.0
+        val avgVol = closed.dropLast(1).takeLast(20).map { it.volume }.average().takeIf { !it.isNaN() } ?: 0.0
         val volRatio = if (avgVol > 0.0) recentVol / avgVol else 1.0
         val volValueText = buildString {
             append("24H ${FormatUtils.formatQuoteVolume(ticker?.quoteVolume24h ?: 0.0, exchange)}")
-            if (avgVol > 0.0) append(" · 최근봉 평균대비 ${String.format(Locale.US, "%.1f", volRatio)}배")
+            if (avgVol > 0.0) append(" · 마감봉 평균대비 ${String.format(Locale.US, "%.1f", volRatio)}배")
             if (kimchiPremiumPercent != null) {
                 append(" · 김프 ${FormatUtils.formatSignedPercentValue(kimchiPremiumPercent)}")
             }
         }
         val volSentiment = when {
-            volRatio >= 1.5 && (candles.lastOrNull()?.let { it.close >= it.open } == true) -> BriefingSentiment.BULLISH
+            volRatio >= 1.5 && volBar != null && volBar.close >= volBar.open -> BriefingSentiment.BULLISH
             volRatio >= 1.5 -> BriefingSentiment.BEARISH
             else -> BriefingSentiment.NEUTRAL
         }
@@ -420,7 +511,7 @@ object IndicatorBriefingEngine {
             else -> "평균 수준"
         }
         val volInterp = buildString {
-            append("최근 캔들 거래량이 직전 20봉 평균 대비 ${String.format(Locale.US, "%.2f", volRatio)}배 수준입니다. ")
+            append("마지막으로 마감된 캔들의 거래량이 그 앞 20봉 평균 대비 ${String.format(Locale.US, "%.2f", volRatio)}배 수준입니다. ")
             if (kimchiPremiumPercent != null) {
                 append("현재 업비트-바이낸스 간 김치 프리미엄은 ${FormatUtils.formatSignedPercentValue(kimchiPremiumPercent)}입니다.")
             }

@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.Candle
+import com.example.data.model.ChartLayer
 import com.example.data.model.ChartMode
 import com.example.data.model.CoinDefinition
 import com.example.data.model.CoinTicker
@@ -83,25 +84,11 @@ fun FullscreenChartScreen(
     chartMode: ChartMode,
     candles: List<Candle>,
     indicators: TechnicalIndicatorData,
-    showMa: Boolean,
-    showBollinger: Boolean,
-    showVolume: Boolean,
-    showRsi: Boolean,
-    showMacd: Boolean,
-    showStochastic: Boolean,
-    showSupportResistance: Boolean,
-    showTrendlines: Boolean,
+    layers: Set<ChartLayer>,
     isLoading: Boolean,
     onSelectTimeframe: (Timeframe) -> Unit,
     onSelectChartMode: (ChartMode) -> Unit,
-    onToggleMa: () -> Unit,
-    onToggleBollinger: () -> Unit,
-    onToggleVolume: () -> Unit,
-    onToggleRsi: () -> Unit,
-    onToggleMacd: () -> Unit,
-    onToggleStochastic: () -> Unit,
-    onToggleSupportResistance: () -> Unit,
-    onToggleTrendlines: () -> Unit,
+    onToggleLayer: (ChartLayer) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenBriefingRoom: () -> Unit,
     onClose: () -> Unit,
@@ -109,6 +96,8 @@ fun FullscreenChartScreen(
     onLoadOlder: () -> Unit = {}
 ) {
     val palette = LocalMacPalette.current
+    val showSupportResistance = ChartLayer.SUPPORT_RESISTANCE in layers
+    val showTrendlines = ChartLayer.TRENDLINES in layers
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     var isLandscapeLocked by remember { mutableStateOf(false) }
@@ -170,18 +159,19 @@ fun FullscreenChartScreen(
                     MacTrafficLights()
                     CoinBadge(coin = coin, sizeDp = 28)
                     Column(modifier = Modifier.weight(1f, fill = false)) {
+                        Text(
+                            text = "${coin.symbol}/${exchange.quoteCurrency}",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        // 좁은 화면에서 가격이 잘리지 않게 종목 이름 아랫줄에 둔다
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(
-                                text = "${coin.symbol}/${exchange.quoteCurrency}",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = palette.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
                             val price = ticker?.price ?: candles.lastOrNull()?.close ?: 0.0
                             if (price > 0.0) {
                                 Text(
@@ -209,7 +199,8 @@ fun FullscreenChartScreen(
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.SemiBold
                                         ),
-                                        color = rateColor
+                                        color = rateColor,
+                                        maxLines = 1
                                     )
                                 }
                             }
@@ -385,14 +376,7 @@ fun FullscreenChartScreen(
                         )
                     }
 
-                    IndicatorChip("지지·저항", showSupportResistance, palette.bullColor, onToggleSupportResistance)
-                    IndicatorChip("추세선", showTrendlines, palette.amber, onToggleTrendlines)
-                    IndicatorChip("MA 7·25·99", showMa, palette.ma7Color, onToggleMa)
-                    IndicatorChip("볼린저밴드", showBollinger, palette.accent, onToggleBollinger)
-                    IndicatorChip(stringResource(R.string.indicator_volume), showVolume, palette.bullColor, onToggleVolume)
-                    IndicatorChip("RSI(14)", showRsi, palette.ma25Color, onToggleRsi)
-                    IndicatorChip("MACD", showMacd, palette.accent, onToggleMacd)
-                    IndicatorChip("스토캐스틱", showStochastic, palette.ma7Color, onToggleStochastic)
+                    LayerChips(layers = layers, onToggle = onToggleLayer)
                 }
             }
 
@@ -410,10 +394,8 @@ fun FullscreenChartScreen(
                     .weight(1f)
             ) {
                 val availableHeight = maxHeight
-                val activeOscCount = (if (showRsi) 1 else 0) +
-                    (if (showMacd) 1 else 0) +
-                    (if (showStochastic) 1 else 0)
-                val needsScroll = availableHeight < 560.dp && activeOscCount >= 1
+                val activeOscCount = layers.count { it in ChartLayer.OSCILLATORS }
+                val needsScroll = (availableHeight < 560.dp && activeOscCount >= 1) || activeOscCount >= 3
 
                 Column(
                     modifier = Modifier
@@ -455,8 +437,7 @@ fun FullscreenChartScreen(
                         OverlayLegendRow(
                             indicators = indicators,
                             exchange = exchange,
-                            showMa = showMa,
-                            showBollinger = showBollinger
+                            layers = layers
                         )
                     }
 
@@ -486,19 +467,12 @@ fun FullscreenChartScreen(
                             else -> {
                                 CandleAndLineCanvas(
                                     visibleCandles = visibleCandles,
-                                    visibleMa7 = vis.ma7,
-                                    visibleMa25 = vis.ma25,
-                                    visibleMa99 = vis.ma99,
-                                    visibleBb = vis.bb,
+                                    vis = vis,
                                     priceStructure = dynamicStructure,
                                     exchange = exchange,
                                     timeframe = timeframe,
                                     chartMode = chartMode,
-                                    showMa = showMa,
-                                    showBollinger = showBollinger,
-                                    showVolume = showVolume,
-                                    showSupportResistance = showSupportResistance,
-                                    showTrendlines = showTrendlines,
+                                    layers = layers,
                                     selectedVisibleIndex = selectedVisibleIdx,
                                     onSelectVisibleIndex = { visIdx ->
                                         selectedCandleIndex = if (visIdx == null) null else offsetFromFull + visIdx
@@ -511,7 +485,7 @@ fun FullscreenChartScreen(
                         }
                     }
 
-                    if (candles.isNotEmpty() && (showRsi || showMacd || showStochastic)) {
+                    if (candles.isNotEmpty() && activeOscCount > 0) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -520,24 +494,7 @@ fun FullscreenChartScreen(
                                 .border(1.dp, palette.border, RoundedCornerShape(12.dp))
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
-                            if (showRsi) {
-                                RsiSubChart(
-                                    visibleRsi = vis.rsi,
-                                    selectedVisibleIndex = selectedVisibleIdx
-                                )
-                            }
-                            if (showMacd) {
-                                MacdSubChart(
-                                    visibleMacd = vis.macd,
-                                    selectedVisibleIndex = selectedVisibleIdx
-                                )
-                            }
-                            if (showStochastic) {
-                                StochasticSubChart(
-                                    visibleStoch = vis.stoch,
-                                    selectedVisibleIndex = selectedVisibleIdx
-                                )
-                            }
+                            OscillatorStack(layers = layers, vis = vis, selectedVisibleIndex = selectedVisibleIdx)
                         }
                     }
                 }
