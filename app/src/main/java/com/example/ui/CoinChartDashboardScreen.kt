@@ -1,7 +1,5 @@
 package com.example.ui
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -565,15 +563,12 @@ private fun HeroCoinHeaderCard(
             flashDir = 0
         }
     }
-    val flashBg by animateColorAsState(
-        targetValue = when (flashDir) {
-            1 -> palette.bullColor.copy(alpha = 0.16f)
-            -1 -> palette.bearColor.copy(alpha = 0.16f)
-            else -> Color.Transparent
-        },
-        animationSpec = tween(220),
-        label = "heroPriceFlash"
-    )
+    // 서서히 변하게 하면 번쩍일 때마다 수십 번 다시 그려 배터리를 쓴다. 바로 켜고 끈다.
+    val flashBg = when (flashDir) {
+        1 -> palette.bullColor.copy(alpha = 0.16f)
+        -1 -> palette.bearColor.copy(alpha = 0.16f)
+        else -> Color.Transparent
+    }
 
     Column(
         modifier = Modifier

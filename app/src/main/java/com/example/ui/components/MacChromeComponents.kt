@@ -1,11 +1,6 @@
 package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.keyframes
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -40,7 +35,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -316,24 +310,6 @@ fun ConnectionStatusPill(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalMacPalette.current
-    val infiniteTransition = rememberInfiniteTransition(label = "livePulse")
-    val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1f,
-        // 3초에 한 번 0.6초만 깜빡인다(예전엔 쉬지 않고 깜빡여 화면을 계속 다시 그렸다)
-        animationSpec = infiniteRepeatable(
-            animation = keyframes {
-                durationMillis = 3_000
-                1f at 0
-                0.35f at 300
-                1f at 600
-                1f at 3_000
-            },
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "pulseAlpha"
-    )
-
     val (dotColor, labelRes) = when (status) {
         ConnectionStatus.CONNECTED -> TrafficGreen to R.string.status_connected
         ConnectionStatus.CONNECTING -> palette.amber to R.string.status_connecting
@@ -350,12 +326,10 @@ fun ConnectionStatusPill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        // 깜빡임은 그리기 단계에서만 바꾼다(예전엔 매 프레임 이 부분을 다시 구성해 앱이 쉬지 못했다)
-        val pulsing = status == ConnectionStatus.CONNECTED
+        // 점은 깜빡이지 않는다. 상태는 색과 글자로 알린다(깜빡이면 화면을 계속 다시 그린다).
         Box(
             modifier = Modifier
                 .size(7.dp)
-                .graphicsLayer { alpha = if (pulsing) pulseAlpha else 1f }
                 .clip(CircleShape)
                 .background(dotColor)
         )
