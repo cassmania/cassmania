@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- packageNames: 아지트 앱과 아지트가 여는 사진 선택기. flagInputMethodEditor: 본문을 입력 연결로 넣는다(API 33+) -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagReportViewIds|flagInputMethodEditor"
+    android:canPerformGestures="true"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/azit_service_description"
+    android:notificationTimeout="200"
+    android:packageNames="io.citadel,com.google.android.photopicker" />

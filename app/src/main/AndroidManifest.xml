@@ -7,6 +7,13 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- 가격 알림 확인 예약을 폰을 다시 켠 뒤에도 유지하는 데 필요 -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 아지트 예약을 사용자가 고른 시각 정각에 시작한다 -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+
+    <!-- 아지트가 깔려 있는지 확인하고 여는 데 필요(안드로이드 11부터) -->
+    <queries>
+        <package android:name="io.citadel" />
+    </queries>
 
     <application
         android:allowBackup="true"
@@ -29,6 +36,34 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".azit.AzitPostActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.MyApplication" />
+
+        <service
+            android:name=".azit.AzitPostService"
+            android:exported="true"
+            android:label="@string/azit_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/azit_post_service" />
+        </service>
+
+        <receiver
+            android:name=".azit.AzitAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <service
             android:name=".alerts.PriceAlertJobService"

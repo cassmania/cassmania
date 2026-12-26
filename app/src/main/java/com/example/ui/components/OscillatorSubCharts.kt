@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
@@ -43,6 +44,9 @@ import com.example.util.MacdPoint
 import com.example.util.StochasticPoint
 import java.util.Locale
 import kotlin.math.abs
+
+/** 아지트에 올릴 그림에서만 시간봉과 지표 이름에 쓰는 색. 평소 화면에서는 null */
+val LocalCaptureLabel = staticCompositionLocalOf<Color?> { null }
 
 @Composable
 fun RsiSubChart(
@@ -90,7 +94,8 @@ fun RsiSubChart(
                 Text(
                     text = "RSI (14)",
                     style = MaterialTheme.typography.labelMedium,
-                    color = palette.textSecondary
+                    fontWeight = LocalCaptureLabel.current?.let { FontWeight.Bold },
+                    color = LocalCaptureLabel.current ?: palette.textSecondary
                 )
                 if (activeVal != null) {
                     Text(
@@ -410,7 +415,8 @@ fun StochasticSubChart(
                 Text(
                     text = "Stoch (14,3,3)",
                     style = MaterialTheme.typography.labelMedium,
-                    color = palette.textSecondary
+                    fontWeight = LocalCaptureLabel.current?.let { FontWeight.Bold },
+                    color = LocalCaptureLabel.current ?: palette.textSecondary
                 )
                 if (activePoint != null) {
                     Text(

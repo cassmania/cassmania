@@ -24,7 +24,10 @@ data class IndicatorBriefingItem(
     val gaugeRatio: Float? = null,
     val gaugeLabelLeft: String? = null,
     val gaugeLabelRight: String? = null
-)
+) {
+    /** 카드의 복사 단추와 아지트 글이 함께 쓰는 문구 */
+    fun copyText(): String = "■ $title [$badgeLabel] $liveValueText\n$interpretationText"
+}
 
 data class IndicatorBriefingReport(
     val bullishCount: Int,
@@ -33,7 +36,10 @@ data class IndicatorBriefingReport(
     val headlineSummary: String,
     val executiveBriefing: String,
     val items: List<IndicatorBriefingItem>
-)
+) {
+    fun copyText(timeframeLabel: String): String =
+        "실시간 종합 브리핑 ($timeframeLabel)\n$headlineSummary\n$executiveBriefing\n강세 $bullishCount / 중립 $neutralCount / 약세 $bearishCount"
+}
 
 object IndicatorBriefingEngine {
 
@@ -76,7 +82,7 @@ object IndicatorBriefingEngine {
                     distToS1 <= 0.6 -> Triple(
                         "지지선 테스트",
                         BriefingSentiment.BULLISH,
-                        "현재가가 1차 지지선 S1(${FormatUtils.formatPrice(s1.price, exchange)}) 부근(${String.format(Locale.US, "-%.2f%%", distToS1)})에서 매수 방어력을 확인하고 있습니다."
+                        "현재가가 1차 지지선 S1(${FormatUtils.formatPrice(s1.price, exchange)}) 부근(${String.format(Locale.US, "%+.2f%%", -distToS1)})에서 매수 방어력을 확인하고 있습니다."
                     )
                     distToS1 < distToR1 -> Triple(
                         "지지권 안정",

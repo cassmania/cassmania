@@ -33,4 +33,6 @@
     <string name="widget_description">즐겨찾기한 코인의 시세를 보여 줍니다</string>
     <string name="widget_loading">시세를 불러오는 중…</string>
     <string name="widget_refresh">새로 고침</string>
+    <string name="azit_service_label">CoinChart 아지트 올리기</string>
+    <string name="azit_service_description">아지트 작성 화면에 브리핑 글과 캡처 입력</string>
 </resources>
