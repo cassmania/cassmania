@@ -260,12 +260,12 @@ object IndicatorBriefingEngine {
                 bbPos >= 0.5f -> Triple(
                     "중심선 상단 안착",
                     BriefingSentiment.BULLISH,
-                    "현재가가 20일 중심선(${FormatUtils.formatPrice(bb.middle, exchange)}) 위에서 안정적으로 추세를 이어가고 있습니다."
+                    "현재가가 20봉 중심선(${FormatUtils.formatPrice(bb.middle, exchange)}) 위에서 안정적으로 추세를 이어가고 있습니다."
                 )
                 else -> Triple(
                     "중심선 하단 위치",
                     BriefingSentiment.BEARISH,
-                    "현재가가 20일 중심선(${FormatUtils.formatPrice(bb.middle, exchange)}) 아래에 있어 중심선 회복 여부가 중요합니다."
+                    "현재가가 20봉 중심선(${FormatUtils.formatPrice(bb.middle, exchange)}) 아래에 있어 중심선 회복 여부가 중요합니다."
                 )
             }
             else -> Triple("계산 중", BriefingSentiment.NEUTRAL, "볼린저 밴드 계산을 위해 최소 20개 이상의 캔들이 필요합니다.")
