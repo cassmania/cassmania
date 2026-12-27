@@ -174,7 +174,7 @@ fun IndicatorBriefingRoomScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Upload,
-                        contentDescription = "아지트 올리기",
+                        contentDescription = "아지트 글 만들기",
                         tint = palette.accent,
                         modifier = Modifier.size(22.dp)
                     )
@@ -519,7 +519,8 @@ internal fun IndicatorBriefingDetailCard(
         )
 
         // Indicator Concept & How to Read Guide
-        Row(
+        // 아지트에 올릴 사진에서는 뺀다. 늘 같은 설명이라 사진만 길어진다
+        if (LocalCaptureLabel.current == null) Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))

@@ -27,48 +27,31 @@ class AzitPostTest {
     }
 
     @Test
-    fun briefingTextHasSummaryAndEveryRequestedIndicator() {
+    fun postTextHasOnlyTheKeyPoints() {
         val candles = List(200) { i ->
             val p = 100.0 + i % 17 + i * 0.1
             Candle(timestampMs = i * 3_600_000L, open = p, high = p + 2, low = p - 2, close = p + 1, volume = 10.0)
         }
-        AzitPost.TIMEFRAMES.forEach { tf ->
-            val report = IndicatorBriefingEngine.generateReport(
-                "BTC", "비트코인", ExchangeSource.BINANCE, tf, null, candles, TechnicalIndicators.calculateAll(candles), null
+        val reports = AzitPost.TIMEFRAMES.map { tf ->
+            tf to IndicatorBriefingEngine.generateReport(
+                "ETH", "이더리움", ExchangeSource.BINANCE, tf, null, candles, TechnicalIndicators.calculateAll(candles), null
             )
-            val text = AzitPost.briefingText(report, tf)
-            assertTrue(text.startsWith("🔴 ${tf.shortLabel.removeSuffix("봉")}봉 ━━━━━━━━━━\n실시간 종합 브리핑 (${tf.shortLabel})"))
-            listOf("지지선", "이동평균선", "볼린저 밴드", "RSI", "스토캐스틱", "슈퍼트렌드").forEach { assertTrue(it, "🟥 $it" in text) }
         }
+        val text = AzitPost.postText("이더리움", "\$1,579.12", "2026.12.27 09:30", reports)
+        assertTrue(text.startsWith("이더리움 \$1,579.12\n2026.12.27 09:30 기준\n\n🔴 1시간봉: "))
+        listOf("🔴 12시간봉: ", "🔴 일봉: ", "강세 ", "보조지표 분석은 사진 참고").forEach { assertTrue(it, it in text) }
+        // 지표 설명은 사진으로 대신한다
+        listOf("볼린저", "RSI", "스토캐스틱", "슈퍼트렌드").forEach { assertTrue(it, it !in text) }
+        assertTrue("${text.length}자", text.length < 500)
+        // 사진에 담는 지표 카드가 브리핑 룸에 모두 있어야 한다
+        assertEquals(emptyList<String>(), AzitPost.ROOM_CARDS - reports.first().second.items.map { it.id }.toSet())
     }
 
     @Test
-    fun photoStampMatchesOnlySameDateAndTime() {
-        val time = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).parse("2026-12-26 16:26")!!.time
-        val want = com.example.azit.AzitPostService.photoStamp(time)
-        val stamp = { s: String -> com.example.azit.AzitPostService.photoStamp(s) }
-        assertEquals(want, stamp("2026. 12. 26. 16:26에 촬영한 사진"))
-        assertEquals(want, stamp("2026. 12. 26. 오후 4:26에 촬영한 사진"))
-        assertEquals(false, want == stamp("2026. 12. 20. 16:26에 촬영한 사진"))
-        assertEquals(null, stamp("미디어 그리드"))
-    }
-
-    @Test
-    fun postedCardMatchesOnlyThisBriefing() {
-        val same = com.example.azit.AzitPostService::sameHead
-        val body = { price: String -> "실시간 종합 브리핑 (1시간)\n약세 우위 · 지지선 방어 여부 확인\n현재 비트코인(BTC/USDT) 1시간 기준 가격은 ${price}이며 전체 11개 진단 항목 중 강세 4개, 중립 1개, 약세 6개로 분석됩니다." }
-        val text = body("\$48,792.93") + "\n\n■ 지지선"
-        assertEquals(true, same(body("\$48,792.93").replace('\n', ' '), text))
-        assertEquals(false, same(body("\$49,875.84"), text))
-        assertEquals(false, same("", text))
-        assertEquals(false, same("", ""))
-    }
-
-    @Test
-    fun shotsFitAzitLimitAndDefaultIsFour() {
-        val shots = com.example.azit.AzitPost.SHOTS
-        assertEquals(10, shots.size)
-        assertEquals(10, shots.map { it.key }.toSet().size)
-        assertEquals(listOf("코인 가격", "1시간 차트", "12시간 차트", "일봉 차트"), shots.filter { it.cards.isEmpty() }.map { it.label })
+    fun defaultPhotosAreChartAndAnalysisPerTimeframe() {
+        assertEquals(
+            listOf("1시간봉 차트", "1시간봉 지표 분석", "12시간봉 차트", "12시간봉 지표 분석", "일봉 차트", "일봉 지표 분석"),
+            AzitPost.SHOTS.filter { it.timeframe != null }.map { it.label }
+        )
     }
 }

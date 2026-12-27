@@ -1,5 +1,6 @@
 package com.example.azit
 
+import android.Manifest
 import android.app.TimePickerDialog
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -7,14 +8,14 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Build
 import android.os.Bundle
-import android.os.SystemClock
-import android.provider.Settings
-import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -41,7 +42,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -50,8 +50,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -62,6 +60,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -69,7 +68,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -85,7 +83,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.example.alerts.PriceAlerts
 import com.example.data.model.Candle
 import com.example.data.model.ChartLayer
 import com.example.data.model.ChartMode
@@ -97,7 +95,6 @@ import com.example.data.model.ThemeMode
 import com.example.data.model.Timeframe
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.preferences.UserSettings
-import com.example.data.repository.CryptoRepository
 import com.example.ui.HeroCoinHeaderCard
 import com.example.ui.components.ExecutiveBriefingCard
 import com.example.ui.components.IndicatorBriefingDetailCard
@@ -121,9 +118,10 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** 캡처에 함께 그리는 지표. 브리핑 카드에 싣는 항목과 맞춘다. */
+/** 차트에 함께 그리는 지표. 지표 분석 사진의 항목과 맞춘다. */
 private val CAPTURE_LAYERS = setOf(
     ChartLayer.SUPPORT_RESISTANCE, ChartLayer.MA, ChartLayer.BOLLINGER, ChartLayer.SUPERTREND,
     ChartLayer.RSI, ChartLayer.STOCHASTIC
@@ -147,24 +145,20 @@ internal class BriefingSet(
     val items: List<TimeframeBriefing>
 )
 
-/** 브리핑을 모아 캡처하고, 아지트 작성 화면으로 넘긴다. */
+/** 브리핑을 모아 글과 사진을 만든다. 올리는 것은 사용자가 아지트에서 직접 한다. */
 class AzitPostActivity : ComponentActivity() {
-    private var auto by mutableStateOf(false)
-
-    /** 화면이 떠 있는 채로 예약이나 단추로 다시 열리면 늘려서 시세부터 새로 받는다 */
+    /** 화면이 떠 있는 채로 알림이나 단추로 다시 열리면 늘려서 시세부터 새로 받는다 */
     private var launch by mutableIntStateOf(0)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        auto = intent.getBooleanExtra(EXTRA_AUTO, false)
         launch++
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        auto = savedInstanceState == null && intent.getBooleanExtra(EXTRA_AUTO, false)
         setContent {
             val settings by produceState<UserSettings?>(null) {
                 value = UserPreferencesRepository(applicationContext).settingsFlow.first()
@@ -177,14 +171,13 @@ class AzitPostActivity : ComponentActivity() {
             }
             CoinChartTheme(darkTheme = dark, koreaColorStyle = s.koreaColorStyle) {
                 key(launch) {
-                    // 단추로 열면 지금 보던 종목, 예약이면 그 시각에 정한 종목
+                    // 단추로 열면 지금 보던 종목, 알림으로 열면 그 시각에 정한 종목
                     val symbol = intent.getStringExtra(EXTRA_SYMBOL) ?: "BTC"
                     val exchange = ExchangeSource.entries.firstOrNull { it.name == intent.getStringExtra(EXTRA_EXCHANGE) }
                         ?: ExchangeSource.BINANCE
                     AzitPostScreen(
-                        SupportedCoins.bySymbol(symbol), exchange, auto,
-                        onCoin = { intent.putExtra(EXTRA_SYMBOL, it.symbol); auto = false; launch++ },
-                        onAutoUsed = { auto = false }, onClose = ::finish
+                        SupportedCoins.bySymbol(symbol), exchange,
+                        onCoin = { intent.putExtra(EXTRA_SYMBOL, it.symbol); launch++ }, onClose = ::finish
                     )
                 }
             }
@@ -192,7 +185,6 @@ class AzitPostActivity : ComponentActivity() {
     }
 
     companion object {
-        const val EXTRA_AUTO = "auto"
         const val EXTRA_SYMBOL = "symbol"
         const val EXTRA_EXCHANGE = "exchange"
     }
@@ -227,65 +219,51 @@ internal suspend fun loadBriefings(coin: CoinDefinition, exchange: ExchangeSourc
 private fun AzitPostScreen(
     coin: CoinDefinition,
     exchange: ExchangeSource,
-    auto: Boolean,
     onCoin: (CoinDefinition) -> Unit,
-    onAutoUsed: () -> Unit,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
     val palette = LocalMacPalette.current
+    val scope = rememberCoroutineScope()
     val settings = remember { AzitSettings(context) }
     var briefings by remember { mutableStateOf<BriefingSet?>(null) }
     var captured by remember { mutableStateOf<Map<String, File>>(emptyMap()) }
     var shots by remember { mutableStateOf(settings.shots) }
     var error by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
-    var serviceOn by remember { mutableStateOf(AzitPost.isServiceOn(context)) }
-    LifecycleResumeEffect(Unit) {
-        serviceOn = AzitPost.isServiceOn(context)
-        onPauseOrDispose { }
-    }
+    var saving by remember { mutableStateOf(false) }
 
     LaunchedEffect(attempt) {
         error = null
         captured = emptyMap()
         briefings = null
-        // 예약이면 화면이 열리는 동안 받기 시작한 시세를 먼저 쓴다
-        val early = if (auto) AzitPost.takePrefetched(coin.symbol)?.let { runCatching { it.await() }.getOrNull() } else null
-        runCatching { early ?: loadBriefings(coin, exchange) }
+        runCatching { loadBriefings(coin, exchange) }
             .onSuccess { briefings = it }
             .onFailure { error = it.message ?: "시세 불러오기 실패" }
     }
 
     val list = briefings
-    // 고른 장면만 그린다. 설정에서 새로 고르면 그 장면만 더 그린다
+    // 고른 사진만 그린다. 설정에서 새로 고르면 그 사진만 더 그린다
     val missing = shots.filter { it.key !in captured }
-    val ready = list != null && missing.isEmpty()
-    val openedAt = remember { SystemClock.elapsedRealtime() }
-    LaunchedEffect(list, ready) {
-        if (list != null) Log.i("AzitPost", "${if (ready) "캡처 끝" else "시세 끝"} ${SystemClock.elapsedRealtime() - openedAt}ms")
-    }
 
-    fun start() {
-        val data = briefings ?: return
-        if (!AzitPost.isServiceOn(context)) {
-            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+    /** 사진첩에 저장하고 글을 복사한 뒤 아지트를 연다. 붙여 넣기와 등록은 사용자가 한다 */
+    fun prepare(text: String, files: List<File>) {
+        if (Build.VERSION.SDK_INT < 29) {
+            Toast.makeText(context, "안드로이드 10 이상 필요", Toast.LENGTH_SHORT).show()
             return
         }
-        val texts = data.items.map { AzitPost.briefingText(it.report, it.timeframe) }
-        val drafts = if (settings.splitPosts) texts.indices.map { i ->
-            // 코인 가격은 첫 글에 싣는다
-            AzitDraft(coin.symbol, texts[i], shots.filter { it.timeframe == AzitPost.TIMEFRAMES[i] || (i == 0 && it.timeframe == null) }.mapNotNull { captured[it.key] })
-        } else listOf(AzitDraft(coin.symbol, texts.joinToString("\n\n"), shots.mapNotNull { captured[it.key] }))
-        settings.pendingSince = 0L
-        AzitPost.clearNotification(context)
-        AzitPostService.start(context, drafts, settings.azitName, settings.autoSubmit)
-        onClose()
+        saving = true
+        scope.launch {
+            runCatching { AzitPost.publishImages(context, files) }
+                .onSuccess {
+                    copyText(context, text)
+                    Toast.makeText(context, "사진 ${files.size}장 저장, 글 복사 완료", Toast.LENGTH_LONG).show()
+                    context.packageManager.getLaunchIntentForPackage(AzitPost.AZIT_PACKAGE)?.let(context::startActivity)
+                }
+                .onFailure { Toast.makeText(context, it.message ?: "사진 저장 실패", Toast.LENGTH_LONG).show() }
+            saving = false
+        }
     }
-
-    // 예약으로 열렸으면 캡처가 끝나는 즉시 넘어간다. 취소는 예약 10초 전 알림에서 한다
-    val running = auto && serviceOn && error == null
-    LaunchedEffect(running, ready) { if (running && ready) start() }
 
     Surface(Modifier.fillMaxSize(), color = palette.windowBackground) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -294,18 +272,16 @@ private fun AzitPostScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "아지트 올리기", Modifier.weight(1f), color = palette.textPrimary,
+                    "아지트 글 만들기", Modifier.weight(1f), color = palette.textPrimary,
                     style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold
                 )
-                IconButton(onClick = { settings.pendingSince = 0L; AzitPost.clearNotification(context); onClose() }) {
-                    Icon(Icons.Rounded.Close, "닫기", tint = palette.textPrimary)
-                }
+                IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, "닫기", tint = palette.textPrimary) }
             }
             Column(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                if (!running) CoinPicker(coin, onCoin)
+                CoinPicker(coin, onCoin)
                 val failed = error
                 when {
                     failed != null -> Card {
@@ -317,22 +293,26 @@ private fun AzitPostScreen(
                         Card { Progress("캡처 중", 0.7f) }
                         key(missing) { CaptureShots(coin, exchange, list, missing) { captured = captured + it } }
                     }
-                    running -> Card { Progress("아지트 여는 중", 1f) }
                     else -> {
-                        Card {
-                            PillButton(
-                                if (serviceOn) "아지트에 올리기" else "접근성 권한 켜기", true, Modifier.testTag("azit_start")
-                            ) { onAutoUsed(); start() }
+                        val files = shots.mapNotNull { captured[it.key] }
+                        val text = remember(list) {
+                            val first = list.items.first()
+                            AzitPost.postText(coin.nameKo, FormatUtils.formatPrice(first.price, exchange), first.takenAt, list.items.map { it.timeframe to it.report })
                         }
-                        Preview(list.items, shots.mapNotNull { captured[it.key] })
+                        Card {
+                            PillButton("저장하고 아지트 열기", true, Modifier.testTag("azit_start")) { if (!saving) prepare(text, files) }
+                        }
+                        Preview(text, files)
                     }
                 }
-                // 예약 실행 중에는 그릴 것을 줄인다
-                if (!running) SettingsCard(settings, coin, shots) { settings.shots = it; shots = settings.shots }
+                SettingsCard(settings, coin, shots) { settings.shots = it; shots = settings.shots }
             }
         }
     }
 }
+
+private fun copyText(context: Context, text: String) =
+    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("briefing", text))
 
 /** 고른 장면을 한꺼번에 그리고, 파일 저장은 동시에 한다. */
 @Composable
@@ -374,7 +354,7 @@ private fun ShotPage(layer: GraphicsLayer, coin: CoinDefinition, exchange: Excha
                 usdKrwRate = set.usdKrw, kimchiPremiumPercent = set.kimchi,
                 onToggleFavorite = {}, hasAlert = false, onOpenAlerts = {}
             )
-            shot.cards.isEmpty() -> {
+            !shot.room -> {
                 InteractiveCoinChartCard(
                     candles = data.candles, indicators = data.indicators, exchange = exchange, timeframe = data.timeframe,
                     chartMode = ChartMode.CANDLE, layers = CAPTURE_LAYERS, isLoading = false,
@@ -382,7 +362,7 @@ private fun ShotPage(layer: GraphicsLayer, coin: CoinDefinition, exchange: Excha
                 )
                 ExecutiveBriefingCard(data.timeframe.shortLabel, data.report)
             }
-            else -> shot.cards.forEach { id -> data.report.items.firstOrNull { it.id == id }?.let { IndicatorBriefingDetailCard(it) } }
+            else -> AzitPost.ROOM_CARDS.forEach { id -> data.report.items.firstOrNull { it.id == id }?.let { IndicatorBriefingDetailCard(it) } }
         }
     }
 }
@@ -431,10 +411,9 @@ private fun CapturePage(
 private val CAPTURE_RED = Color(0xFFE5202B)
 
 @Composable
-private fun Preview(list: List<TimeframeBriefing>, files: List<File>) {
+private fun Preview(text: String, files: List<File>) {
     val context = LocalContext.current
     val palette = LocalMacPalette.current
-    val text = remember(list) { list.joinToString("\n\n") { AzitPost.briefingText(it.report, it.timeframe) } }
     val thumbs by produceState(emptyList<Bitmap>(), files) {
         value = withContext(Dispatchers.IO) {
             files.mapNotNull { BitmapFactory.decodeFile(it.path, BitmapFactory.Options().apply { inSampleSize = 4 }) }
@@ -452,7 +431,7 @@ private fun Preview(list: List<TimeframeBriefing>, files: List<File>) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Label("본문 ${text.length}자", Modifier.weight(1f))
             PillButton("복사", false) {
-                context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("briefing", text))
+                copyText(context, text)
                 Toast.makeText(context, "복사했습니다", Toast.LENGTH_SHORT).show()
             }
         }
@@ -476,11 +455,8 @@ private fun CoinPicker(coin: CoinDefinition, onCoin: (CoinDefinition) -> Unit) {
 @Composable
 private fun SettingsCard(settings: AzitSettings, coin: CoinDefinition, shots: List<AzitShot>, onShots: (List<AzitShot>) -> Unit) {
     val context = LocalContext.current
-    val palette = LocalMacPalette.current
-    var autoSubmit by remember { mutableStateOf(settings.autoSubmit) }
-    var split by remember { mutableStateOf(settings.splitPosts) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     var times by remember { mutableStateOf(settings.schedule) }
-    var name by remember { mutableStateOf(settings.azitName) }
     fun saveTimes(v: List<AzitTime>) {
         settings.schedule = v
         times = settings.schedule
@@ -488,27 +464,11 @@ private fun SettingsCard(settings: AzitSettings, coin: CoinDefinition, shots: Li
     }
     Card {
         Label("설정")
-        Toggle("자동 등록", autoSubmit) { autoSubmit = it; settings.autoSubmit = it }
-        Toggle("시간봉마다 글 나누기", split) { split = it; settings.splitPosts = it }
-        Label("올릴 사진 ${shots.size}장")
+        Label("사진 ${shots.size}장")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             AzitPost.SHOTS.forEach { shot -> ShotChip(shot.label, shot in shots) { on -> onShots(if (on) shots + shot else shots - shot) } }
         }
-        Label("아지트 이름")
-        BasicTextField(
-            value = name,
-            onValueChange = { name = it; settings.azitName = it },
-            singleLine = true,
-            textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.textPrimary),
-            cursorBrush = SolidColor(palette.accent),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(palette.elevatedSurface)
-                .border(1.dp, palette.border, RoundedCornerShape(10.dp))
-                .padding(12.dp)
-        )
-        Label("예약 시각")
+        Label("알림 시각")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             times.forEach { t ->
                 PillButton("%02d:%02d %s ✕".format(t.minute / 60, t.minute % 60, SupportedCoins.bySymbol(t.symbol).nameKo), false) { saveTimes(times - t) }
@@ -517,6 +477,7 @@ private fun SettingsCard(settings: AzitSettings, coin: CoinDefinition, shots: Li
                 TimePickerDialog(context, { _, h, min ->
                     val minute = h * 60 + min
                     saveTimes(times.filter { it.minute != minute } + AzitTime(minute, coin.symbol))
+                    if (Build.VERSION.SDK_INT >= 33 && !PriceAlerts.canNotify(context)) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }, 9, 0, true).show()
             }
         }
@@ -547,18 +508,6 @@ private fun Progress(label: String, value: Float) {
     val palette = LocalMacPalette.current
     Text(label, color = palette.textPrimary, style = MaterialTheme.typography.bodyMedium)
     LinearProgressIndicator(progress = { value }, modifier = Modifier.fillMaxWidth(), color = palette.accent, trackColor = palette.elevatedSurface)
-}
-
-@Composable
-private fun Toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    val palette = LocalMacPalette.current
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), color = palette.textPrimary, style = MaterialTheme.typography.bodyMedium)
-        Switch(
-            checked, onChange,
-            colors = SwitchDefaults.colors(checkedThumbColor = palette.windowSurface, checkedTrackColor = palette.accent)
-        )
-    }
 }
 
 @Composable

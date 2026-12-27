@@ -25,7 +25,7 @@ data class IndicatorBriefingItem(
     val gaugeLabelLeft: String? = null,
     val gaugeLabelRight: String? = null
 ) {
-    /** 카드의 복사 단추와 아지트 글이 함께 쓰는 문구 */
+    /** 카드의 복사 단추가 쓰는 문구 */
     fun copyText(): String = "■ $title [$badgeLabel] $liveValueText\n$interpretationText"
 }
 
@@ -77,7 +77,7 @@ object IndicatorBriefingEngine {
                     distToR1 <= 0.6 -> Triple(
                         "저항선 근접",
                         BriefingSentiment.NEUTRAL,
-                        "현재가(${FormatUtils.formatPrice(currentPrice, exchange)})가 1차 저항선 R1(${FormatUtils.formatPrice(r1.price, exchange)}) 바로 아래(${String.format(Locale.US, "+%.2f%%", distToR1)})에 위치해 돌파 여부를 시험 중입니다."
+                        "현재가(${FormatUtils.formatPrice(currentPrice, exchange)})가 1차 저항선 R1(${FormatUtils.formatPrice(r1.price, exchange)}) 부근(${String.format(Locale.US, "%+.2f%%", distToR1)})에서 돌파 여부를 시험 중입니다."
                     )
                     distToS1 <= 0.6 -> Triple(
                         "지지선 테스트",
