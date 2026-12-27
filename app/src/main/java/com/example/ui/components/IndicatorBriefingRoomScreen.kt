@@ -40,9 +40,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoGraph
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Upload
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material.icons.rounded.Info
@@ -62,6 +64,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.azit.AzitPostActivity
 import com.example.data.model.Candle
 import com.example.data.model.CoinDefinition
 import com.example.data.model.CoinTicker
@@ -73,6 +76,7 @@ import com.example.util.BriefingSentiment
 import com.example.util.FormatUtils
 import com.example.util.IndicatorBriefingEngine
 import com.example.util.IndicatorBriefingItem
+import com.example.util.IndicatorBriefingReport
 import com.example.util.TechnicalIndicatorData
 
 @Composable
@@ -155,6 +159,26 @@ fun IndicatorBriefingRoomScreen(
                     }
                 }
 
+                val context = LocalContext.current
+                IconButton(
+                    onClick = {
+                        context.startActivity(
+                            Intent(context, AzitPostActivity::class.java)
+                                .putExtra(AzitPostActivity.EXTRA_SYMBOL, coin.symbol)
+                                .putExtra(AzitPostActivity.EXTRA_EXCHANGE, exchange.name)
+                        )
+                    },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("open_azit_post")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Upload,
+                        contentDescription = "아지트 글 만들기",
+                        tint = palette.accent,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
                 IconButton(
                     onClick = onClose,
                     modifier = Modifier
@@ -221,11 +245,7 @@ fun IndicatorBriefingRoomScreen(
                     // Executive Summary Card
                     ExecutiveBriefingCard(
                         timeframeLabel = timeframe.shortLabel,
-                        headline = report.headlineSummary,
-                        summary = report.executiveBriefing,
-                        bullCount = report.bullishCount,
-                        neutralCount = report.neutralCount,
-                        bearCount = report.bearishCount
+                        report = report
                     )
 
                     BacktestRecommendationCard(
@@ -269,14 +289,15 @@ fun IndicatorBriefingRoomScreen(
 }
 
 @Composable
-private fun ExecutiveBriefingCard(
+internal fun ExecutiveBriefingCard(
     timeframeLabel: String,
-    headline: String,
-    summary: String,
-    bullCount: Int,
-    neutralCount: Int,
-    bearCount: Int
+    report: IndicatorBriefingReport
 ) {
+    val headline = report.headlineSummary
+    val summary = report.executiveBriefing
+    val bullCount = report.bullishCount
+    val neutralCount = report.neutralCount
+    val bearCount = report.bearishCount
     val palette = LocalMacPalette.current
     val total = (bullCount + neutralCount + bearCount).coerceAtLeast(1)
     val bullWeight = bullCount.toFloat() / total
@@ -300,11 +321,11 @@ private fun ExecutiveBriefingCard(
             Text(
                 text = "실시간 종합 브리핑 ($timeframeLabel)",
                 style = MaterialTheme.typography.titleMedium,
-                color = palette.accent,
+                color = LocalCaptureLabel.current ?: palette.accent,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f)
             )
-            CopyIcon("실시간 종합 브리핑 ($timeframeLabel)\n$headline\n$summary\n강세 $bullCount / 중립 $neutralCount / 약세 $bearCount")
+            CopyIcon(report.copyText(timeframeLabel))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 VoteCountPill("강세 $bullCount", palette.bullColor)
                 VoteCountPill("중립 $neutralCount", palette.textSecondary)
@@ -382,7 +403,7 @@ private fun VoteCountPill(text: String, color: Color) {
 }
 
 @Composable
-private fun IndicatorBriefingDetailCard(
+internal fun IndicatorBriefingDetailCard(
     item: IndicatorBriefingItem,
     modifier: Modifier = Modifier
 ) {
@@ -411,12 +432,12 @@ private fun IndicatorBriefingDetailCard(
             Text(
                 text = item.title,
                 style = MaterialTheme.typography.titleMedium,
-                color = palette.textPrimary,
+                color = LocalCaptureLabel.current ?: palette.textPrimary,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f)
             )
             Spacer(modifier = Modifier.width(8.dp))
-            CopyIcon("■ ${item.title} [${item.badgeLabel}] ${item.liveValueText}\n${item.interpretationText}")
+            CopyIcon(item.copyText())
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
@@ -498,7 +519,8 @@ private fun IndicatorBriefingDetailCard(
         )
 
         // Indicator Concept & How to Read Guide
-        Row(
+        // 아지트에 올릴 사진에서는 뺀다. 늘 같은 설명이라 사진만 길어진다
+        if (LocalCaptureLabel.current == null) Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))

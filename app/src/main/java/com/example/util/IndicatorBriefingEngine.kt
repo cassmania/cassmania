@@ -24,7 +24,10 @@ data class IndicatorBriefingItem(
     val gaugeRatio: Float? = null,
     val gaugeLabelLeft: String? = null,
     val gaugeLabelRight: String? = null
-)
+) {
+    /** 카드의 복사 단추가 쓰는 문구 */
+    fun copyText(): String = "■ $title [$badgeLabel] $liveValueText\n$interpretationText"
+}
 
 data class IndicatorBriefingReport(
     val bullishCount: Int,
@@ -33,7 +36,10 @@ data class IndicatorBriefingReport(
     val headlineSummary: String,
     val executiveBriefing: String,
     val items: List<IndicatorBriefingItem>
-)
+) {
+    fun copyText(timeframeLabel: String): String =
+        "실시간 종합 브리핑 ($timeframeLabel)\n$headlineSummary\n$executiveBriefing\n강세 $bullishCount / 중립 $neutralCount / 약세 $bearishCount"
+}
 
 object IndicatorBriefingEngine {
 
@@ -71,12 +77,12 @@ object IndicatorBriefingEngine {
                     distToR1 <= 0.6 -> Triple(
                         "저항선 근접",
                         BriefingSentiment.NEUTRAL,
-                        "현재가(${FormatUtils.formatPrice(currentPrice, exchange)})가 1차 저항선 R1(${FormatUtils.formatPrice(r1.price, exchange)}) 바로 아래(${String.format(Locale.US, "+%.2f%%", distToR1)})에 위치해 돌파 여부를 시험 중입니다."
+                        "현재가(${FormatUtils.formatPrice(currentPrice, exchange)})가 1차 저항선 R1(${FormatUtils.formatPrice(r1.price, exchange)}) 부근(${String.format(Locale.US, "%+.2f%%", distToR1)})에서 돌파 여부를 시험 중입니다."
                     )
                     distToS1 <= 0.6 -> Triple(
                         "지지선 테스트",
                         BriefingSentiment.BULLISH,
-                        "현재가가 1차 지지선 S1(${FormatUtils.formatPrice(s1.price, exchange)}) 부근(${String.format(Locale.US, "-%.2f%%", distToS1)})에서 매수 방어력을 확인하고 있습니다."
+                        "현재가가 1차 지지선 S1(${FormatUtils.formatPrice(s1.price, exchange)}) 부근(${String.format(Locale.US, "%+.2f%%", -distToS1)})에서 매수 방어력을 확인하고 있습니다."
                     )
                     distToS1 < distToR1 -> Triple(
                         "지지권 안정",
@@ -254,12 +260,12 @@ object IndicatorBriefingEngine {
                 bbPos >= 0.5f -> Triple(
                     "중심선 상단 안착",
                     BriefingSentiment.BULLISH,
-                    "현재가가 20일 중심선(${FormatUtils.formatPrice(bb.middle, exchange)}) 위에서 안정적으로 추세를 이어가고 있습니다."
+                    "현재가가 20봉 중심선(${FormatUtils.formatPrice(bb.middle, exchange)}) 위에서 안정적으로 추세를 이어가고 있습니다."
                 )
                 else -> Triple(
                     "중심선 하단 위치",
                     BriefingSentiment.BEARISH,
-                    "현재가가 20일 중심선(${FormatUtils.formatPrice(bb.middle, exchange)}) 아래에 있어 중심선 회복 여부가 중요합니다."
+                    "현재가가 20봉 중심선(${FormatUtils.formatPrice(bb.middle, exchange)}) 아래에 있어 중심선 회복 여부가 중요합니다."
                 )
             }
             else -> Triple("계산 중", BriefingSentiment.NEUTRAL, "볼린저 밴드 계산을 위해 최소 20개 이상의 캔들이 필요합니다.")

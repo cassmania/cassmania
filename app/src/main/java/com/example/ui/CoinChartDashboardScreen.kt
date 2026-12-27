@@ -525,7 +525,7 @@ private fun QuickCoinDock(
 }
 
 @Composable
-private fun HeroCoinHeaderCard(
+internal fun HeroCoinHeaderCard(
     coin: CoinDefinition,
     ticker: CoinTicker?,
     exchange: ExchangeSource,

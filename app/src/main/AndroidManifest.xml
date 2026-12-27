@@ -7,6 +7,13 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- 가격 알림 확인 예약을 폰을 다시 켠 뒤에도 유지하는 데 필요 -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 아지트 글 알림을 사용자가 고른 시각 정각에 띄운다 -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+
+    <!-- 아지트 앱을 여는 데 필요(안드로이드 11부터) -->
+    <queries>
+        <package android:name="io.citadel" />
+    </queries>
 
     <application
         android:allowBackup="true"
@@ -29,6 +36,21 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".azit.AzitPostActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.MyApplication" />
+
+        <receiver
+            android:name=".azit.AzitAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <service
             android:name=".alerts.PriceAlertJobService"
