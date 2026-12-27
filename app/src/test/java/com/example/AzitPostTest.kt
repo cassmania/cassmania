@@ -44,14 +44,16 @@ class AzitPostTest {
         listOf("볼린저", "RSI", "스토캐스틱", "슈퍼트렌드").forEach { assertTrue(it, it !in text) }
         assertTrue("${text.length}자", text.length < 500)
         // 사진에 담는 지표 카드가 브리핑 룸에 모두 있어야 한다
-        assertEquals(emptyList<String>(), AzitPost.ROOM_CARDS - reports.first().second.items.map { it.id }.toSet())
+        val cards = AzitPost.SHOTS.mapNotNull { it.card } - AzitPost.SUMMARY
+        assertEquals(emptyList<String>(), cards - reports.first().second.items.map { it.id }.toSet())
     }
 
     @Test
-    fun defaultPhotosAreChartAndAnalysisPerTimeframe() {
+    fun photosAreEightWithoutRepeats() {
         assertEquals(
-            listOf("1시간봉 차트", "1시간봉 지표 분석", "12시간봉 차트", "12시간봉 지표 분석", "일봉 차트", "일봉 지표 분석"),
-            AzitPost.SHOTS.filter { it.timeframe != null }.map { it.label }
+            listOf("코인 가격", "일봉 차트", "12시간봉 차트", "1시간봉 차트", "실시간 종합 브리핑", "지지선·저항선", "이동평균선", "볼린저 밴드"),
+            AzitPost.SHOTS.map { it.label }
         )
+        assertEquals(8, AzitPost.SHOTS.distinctBy { it.key }.size)
     }
 }
