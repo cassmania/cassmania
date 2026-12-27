@@ -224,7 +224,8 @@ fun InteractiveCoinChartCard(
                 )
             }
 
-            if (candles.isNotEmpty()) {
+            // 종합 브리핑과 계산이 달라 판정이 어긋날 수 있다. 글과 함께 올리는 사진에서는 뺀다
+            if (candles.isNotEmpty() && LocalCaptureLabel.current == null) {
                 SignalSummaryBadge(
                     signal = indicators.summarySignal,
                     onClick = onOpenBriefingRoom

@@ -121,7 +121,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** 차트에 함께 그리는 지표. 지표 분석 사진의 항목과 맞춘다. */
+/** 차트에 함께 그리는 지표 */
 private val CAPTURE_LAYERS = setOf(
     ChartLayer.SUPPORT_RESISTANCE, ChartLayer.MA, ChartLayer.BOLLINGER, ChartLayer.SUPERTREND,
     ChartLayer.RSI, ChartLayer.STOCHASTIC
@@ -354,15 +354,13 @@ private fun ShotPage(layer: GraphicsLayer, coin: CoinDefinition, exchange: Excha
                 usdKrwRate = set.usdKrw, kimchiPremiumPercent = set.kimchi,
                 onToggleFavorite = {}, hasAlert = false, onOpenAlerts = {}
             )
-            !shot.room -> {
-                InteractiveCoinChartCard(
-                    candles = data.candles, indicators = data.indicators, exchange = exchange, timeframe = data.timeframe,
-                    chartMode = ChartMode.CANDLE, layers = CAPTURE_LAYERS, isLoading = false,
-                    onSelectTimeframe = {}, onSelectChartMode = {}, onToggleLayer = {}, onOpenBriefingRoom = {}, onOpenFullscreen = {}
-                )
-                ExecutiveBriefingCard(data.timeframe.shortLabel, data.report)
-            }
-            else -> AzitPost.ROOM_CARDS.forEach { id -> data.report.items.firstOrNull { it.id == id }?.let { IndicatorBriefingDetailCard(it) } }
+            shot.card == null -> InteractiveCoinChartCard(
+                candles = data.candles, indicators = data.indicators, exchange = exchange, timeframe = data.timeframe,
+                chartMode = ChartMode.CANDLE, layers = CAPTURE_LAYERS, isLoading = false,
+                onSelectTimeframe = {}, onSelectChartMode = {}, onToggleLayer = {}, onOpenBriefingRoom = {}, onOpenFullscreen = {}
+            )
+            shot.card == AzitPost.SUMMARY -> ExecutiveBriefingCard(data.timeframe.shortLabel, data.report)
+            else -> data.report.items.firstOrNull { it.id == shot.card }?.let { IndicatorBriefingDetailCard(it) }
         }
     }
 }

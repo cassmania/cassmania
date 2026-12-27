@@ -35,18 +35,17 @@ import kotlinx.coroutines.withContext
 /** 알림 하나: 하루 중 분과 코인 */
 data class AzitTime(val minute: Int, val symbol: String)
 
-/** 만들 수 있는 사진 하나. timeframe 이 없으면 코인 가격, room 이면 브리핑 룸의 지표 분석, 아니면 차트 */
-data class AzitShot(val key: String, val label: String, val timeframe: Timeframe?, val room: Boolean = false)
+/** 만들 수 있는 사진 하나. timeframe 이 없으면 코인 가격, card 가 있으면 브리핑 룸의 그 카드, 아니면 차트 */
+data class AzitShot(val key: String, val label: String, val timeframe: Timeframe?, val card: String? = null)
 
 /** 아지트 글 준비 설정. 앱 백업에 함께 들어가는 작은 값뿐이라 SharedPreferences 를 쓴다. */
 class AzitSettings(context: Context) {
     private val p = context.getSharedPreferences("azit_post", Context.MODE_PRIVATE)
 
-    /** 만들 사진(AzitPost.SHOTS 의 순서). 기본은 시간봉마다 차트와 지표 분석, 모두 6장 */
+    /** 만들 사진(AzitPost.SHOTS 의 순서). 기본은 8장 전부 */
     var shots: List<AzitShot>
-        get() = p.getStringSet("photos", null)?.let { saved -> AzitPost.SHOTS.filter { it.key in saved } }
-            ?: AzitPost.SHOTS.filter { it.timeframe != null }
-        set(v) = p.edit { putStringSet("photos", v.map { it.key }.toSet()) }
+        get() = p.getStringSet("photo_set", null)?.let { saved -> AzitPost.SHOTS.filter { it.key in saved } } ?: AzitPost.SHOTS
+        set(v) = p.edit { putStringSet("photo_set", v.map { it.key }.toSet()) }
 
     /** 알림. "540:BTC,1260:ETH" 로 적는다. 코인이 없으면 비트코인. 비어 있으면 알림 없음 */
     var schedule: List<AzitTime>
@@ -70,16 +69,14 @@ object AzitPost {
     /** 글에 싣는 순서: 1시간 → 12시간 → 일봉 */
     val TIMEFRAMES = listOf(Timeframe.H1, Timeframe.H12, Timeframe.D1)
 
-    /** 지표 분석 사진에 담는 브리핑 룸 카드 */
-    val ROOM_CARDS = listOf("sr", "ma", "bb", "rsi", "stoch", "supertrend")
+    /** 종합 브리핑 카드. 나머지 카드는 브리핑 항목의 id 를 그대로 쓴다 */
+    const val SUMMARY = "summary"
 
-    /** 고를 수 있는 사진 전부 */
-    val SHOTS = listOf(AzitShot("price", "코인 가격", null)) + TIMEFRAMES.flatMap { tf ->
-        listOf(
-            AzitShot("${tf.name}_chart", "${barLabel(tf)} 차트", tf),
-            AzitShot("${tf.name}_room", "${barLabel(tf)} 지표 분석", tf, room = true)
-        )
-    }
+    /** 고를 수 있는 사진 전부, 올리는 순서대로. 브리핑 룸 카드는 겹치지 않게 일봉 하나로만 만든다 */
+    val SHOTS = listOf(AzitShot("price", "코인 가격", null)) +
+        TIMEFRAMES.reversed().map { AzitShot("${it.name}_chart", "${barLabel(it)} 차트", it) } +
+        listOf(SUMMARY to "실시간 종합 브리핑", "sr" to "지지선·저항선", "ma" to "이동평균선", "bb" to "볼린저 밴드")
+            .map { (card, label) -> AzitShot(card, label, Timeframe.D1, card) }
 
     private const val CHANNEL = "azit_post"
     private const val NOTIFICATION_ID = 4301
